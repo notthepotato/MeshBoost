@@ -25,6 +25,7 @@
 #include "input/UpDownInterruptImpl1.h"
 #include "main.h"
 #include "mesh/Default.h"
+#include "meshboost/MeshBoost.h"
 #if HAS_LORA_FEM
 #include "mesh/LoRaFEMInterface.h"
 #endif
@@ -1366,7 +1367,7 @@ void menuHandler::textMessageBaseMenu()
 
 void menuHandler::systemBaseMenu()
 {
-    enum optionsNumbers { Back, Notifications, ScreenOptions, Bluetooth, WiFiToggle, PowerMenu, Test, enumEnd };
+    enum optionsNumbers { Back, Notifications, ScreenOptions, Bluetooth, WiFiToggle, MeshBoost, PowerMenu, Test, enumEnd };
     static const char *optionsArray[enumEnd] = {"Back"};
     static int optionsEnumArray[enumEnd] = {Back};
     int options = 1;
@@ -1386,6 +1387,11 @@ void menuHandler::systemBaseMenu()
 #if HAS_WIFI && !defined(ARCH_PORTDUINO)
     optionsArray[options] = "WiFi Toggle";
     optionsEnumArray[options++] = WiFiToggle;
+#endif
+
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    optionsArray[options] = "MeshBoost";
+    optionsEnumArray[options++] = MeshBoost;
 #endif
 
     if (currentResolution == ScreenResolution::UltraLow) {
@@ -1418,6 +1424,11 @@ void menuHandler::systemBaseMenu()
         } else if (selected == PowerMenu) {
             menuHandler::menuQueue = menuHandler::PowerMenu;
             screen->runNow();
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+        } else if (selected == MeshBoost) {
+            menuHandler::menuQueue = menuHandler::MeshBoostMenu;
+            screen->runNow();
+#endif
         } else if (selected == Test) {
             menuHandler::menuQueue = menuHandler::TestMenu;
             screen->runNow();
@@ -3038,6 +3049,8 @@ void menuHandler::frameTogglesMenu()
         show_env_telemetry,
         show_aq_telemetry,
         show_power,
+        meshboost_link,
+        meshboost_battery,
         enumEnd
     };
     static const char *optionsArray[enumEnd] = {"Finish"};
@@ -3090,6 +3103,14 @@ void menuHandler::frameTogglesMenu()
 
     optionsArray[options] = moduleConfig.telemetry.power_screen_enabled ? "Hide Power" : "Show Power";
     optionsEnumArray[options++] = show_power;
+
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    optionsArray[options] = screen->isFrameHidden("meshboost_link") ? "Show Link" : "Hide Link";
+    optionsEnumArray[options++] = meshboost_link;
+
+    optionsArray[options] = screen->isFrameHidden("meshboost_battery") ? "Show Battery" : "Hide Battery";
+    optionsEnumArray[options++] = meshboost_battery;
+#endif
 
     BannerOverlayOptions bannerOptions;
     bannerOptions.message = "Show/Hide Frames";
@@ -3162,9 +3183,65 @@ void menuHandler::frameTogglesMenu()
             moduleConfig.telemetry.power_screen_enabled = !moduleConfig.telemetry.power_screen_enabled;
             menuHandler::menuQueue = menuHandler::FrameToggles;
             screen->runNow();
+        } else if (selected == meshboost_link) {
+            screen->toggleFrameVisibility("meshboost_link");
+            menuHandler::menuQueue = menuHandler::FrameToggles;
+            screen->runNow();
+        } else if (selected == meshboost_battery) {
+            screen->toggleFrameVisibility("meshboost_battery");
+            menuHandler::menuQueue = menuHandler::FrameToggles;
+            screen->runNow();
         }
     };
     screen->showOverlayBanner(bannerOptions);
+}
+
+void menuHandler::meshBoostMenu()
+{
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    if (!meshBoost)
+        return;
+    enum optionsNumbers { Back, Saver, Outbox, HopStretch, ClearOutbox, enumEnd };
+    static const char *optionsArray[enumEnd] = {"Back"};
+    static int optionsEnumArray[enumEnd] = {Back};
+    static char clearLabel[24];
+    int options = 1;
+    const auto &st = meshBoost->getSettings();
+
+    optionsArray[options] = st.saverEnabled ? "Batt Saver: Auto" : "Batt Saver: Off";
+    optionsEnumArray[options++] = Saver;
+    optionsArray[options] = st.outboxEnabled ? "DM Outbox: On" : "DM Outbox: Off";
+    optionsEnumArray[options++] = Outbox;
+    optionsArray[options] = st.hopStretchEnabled ? "Hop Stretch: On" : "Hop Stretch: Off";
+    optionsEnumArray[options++] = HopStretch;
+    if (meshBoost->outboxWaiting()) {
+        snprintf(clearLabel, sizeof(clearLabel), "Clear Outbox (%u)", meshBoost->outboxWaiting());
+        optionsArray[options] = clearLabel;
+        optionsEnumArray[options++] = ClearOutbox;
+    }
+
+    BannerOverlayOptions bannerOptions;
+    bannerOptions.message = "MeshBoost " MESHBOOST_VERSION;
+    bannerOptions.optionsArrayPtr = optionsArray;
+    bannerOptions.optionsCount = options;
+    bannerOptions.optionsEnumPtr = optionsEnumArray;
+    bannerOptions.bannerCallback = [](int selected) -> void {
+        if (!meshBoost || selected == Back)
+            return;
+        const auto &cur = meshBoost->getSettings();
+        if (selected == Saver)
+            meshBoost->setSaverEnabled(!cur.saverEnabled);
+        else if (selected == Outbox)
+            meshBoost->setOutboxEnabled(!cur.outboxEnabled);
+        else if (selected == HopStretch)
+            meshBoost->setHopStretchEnabled(!cur.hopStretchEnabled);
+        else if (selected == ClearOutbox)
+            meshBoost->clearOutbox();
+        menuHandler::menuQueue = menuHandler::MeshBoostMenu;
+        screen->runNow();
+    };
+    screen->showOverlayBanner(bannerOptions);
+#endif
 }
 
 void menuHandler::displayUnitsMenu()
@@ -3506,6 +3583,9 @@ void menuHandler::handleMenuSwitch(OLEDDisplay *display)
         break;
     case LicensedToNormalConfirm:
         licensedToNormalConfirmMenu();
+        break;
+    case MeshBoostMenu:
+        meshBoostMenu();
         break;
 #if HAS_LORA_FEM
     case LoraFemLnaToggleMenu:

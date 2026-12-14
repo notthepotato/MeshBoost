@@ -2,6 +2,7 @@
 
 #include "Default.h"
 #include "UptimeClock.h"
+#include "meshboost/MeshBoost.h"
 
 // Sampled from the original `2750 * seconds^1.22` curve. Interpolation tracks it within 0.6% for
 // inputs >=10s and 1.7% below that; the 1s/2s/3s points keep the convex first segment from
@@ -86,7 +87,8 @@ uint32_t GPSUpdateScheduling::msUntilNextSearch()
     uint32_t now = Time::getMillis();
 
     // Target interval (seconds), between GPS updates
-    uint32_t updateInterval = Default::getConfiguredOrDefaultMs(config.position.gps_update_interval, default_gps_update_interval);
+    uint32_t updateInterval = meshboost::scaleGpsIntervalMs(
+        Default::getConfiguredOrDefaultMs(config.position.gps_update_interval, default_gps_update_interval));
 
     // After a failed search, back off: indoors / no-sky environments will keep failing,
     // so wake at most once per broadcast interval rather than once per gps_update_interval.

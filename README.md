@@ -1,40 +1,78 @@
-<div align="center" markdown="1">
+# MeshBoost
 
-<img src=".github/meshtastic_logo.png" alt="Meshtastic Logo" width="80"/>
-<h1>Meshtastic Firmware</h1>
+MeshBoost is a fork of the [Meshtastic firmware](https://github.com/meshtastic/firmware) tuned for the **LILYGO T-Beam**. It stays fully compatible with stock Meshtastic: same radio protocol, same encryption, and the official Android, iOS and web apps all work. It talks to regular Meshtastic nodes on the same mesh.
 
-![GitHub release downloads](https://img.shields.io/github/downloads/meshtastic/firmware/total)
-[![CI](https://img.shields.io/github/actions/workflow/status/meshtastic/firmware/main_matrix.yml?branch=master&label=actions&logo=github&color=yellow)](https://github.com/meshtastic/firmware/actions/workflows/ci.yml)
-[![CLA assistant](https://cla-assistant.io/readme/badge/meshtastic/firmware)](https://cla-assistant.io/meshtastic/firmware)
-[![Fiscal Contributors](https://opencollective.com/meshtastic/tiers/badge.svg?label=Fiscal%20Contributors&color=deeppink)](https://opencollective.com/meshtastic/)
-[![Vercel](https://img.shields.io/static/v1?label=Powered%20by&message=Vercel&style=flat&logo=vercel&color=000000)](https://vercel.com?utm_source=meshtastic&utm_campaign=oss)
-[![MemBrowse](https://membrowse.com/badge.svg)](https://membrowse.com/public/meshtastic/firmware)
+Based on Meshtastic **2.8.3** (`v2.8.3.65961e2`), which upstream ships as an alpha; their stable channel is still 2.7.x. All other boards still build, but the T-Beam is the one this fork targets.
 
-<a href="https://trendshift.io/repositories/5524" target="_blank"><img src="https://trendshift.io/api/badge/repositories/5524" alt="meshtastic%2Ffirmware | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+## What it adds
 
-</div>
+### Fewer lost messages
 
-</div>
+- **DM outbox.** In stock firmware, a direct message to a node that is off or out of range gives up after its retries and shows as failed. MeshBoost keeps it in a small outbox (up to 8 messages, 24 hours). The next time that node is heard on the mesh, the message goes out again automatically, up to 5 rounds. If it then gets through, your app gets the delivery ACK against the original message, so it flips from failed to delivered.
+- **Hop stretch.** A DM sent with a hop limit of 3 can never reach a node that is 5 hops away. When the destination's hop count is known and recent (heard in the last 3 hours), MeshBoost raises that one DM's hop limit to exactly what it needs (max 7). Stock firmware already does the same for replies. Only text DMs are affected, not broadcasts.
 
-<div align="center">
-	<a href="https://meshtastic.org">Website</a>
-	-
-	<a href="https://meshtastic.org/docs/">Documentation</a>
-</div>
+### Longer battery life
 
-## Overview
+- **Battery saver.** When running on battery with no charger connected, periodic broadcasts (position, telemetry) and GPS wake-ups are stretched **2×** below 30 % and **4×** below 15 %. It switches off as soon as the charger is plugged in or the battery climbs back 5 % above the threshold. Your saved settings are never changed; the scaling happens at runtime.
+- **Runtime estimate.** Learns how fast your battery percentage drops and shows roughly how much time is left. No battery-capacity setting needed.
 
-This repository contains the official device firmware for Meshtastic, an open-source LoRa mesh networking project designed for long-range, low-power communication without relying on internet or cellular infrastructure. The firmware supports various hardware platforms, including ESP32, nRF52, RP2040/RP2350, and Linux-based devices.
+### Better screen and menus (OLED / BaseUI)
 
-Meshtastic enables text messaging, location sharing, and telemetry over a decentralized mesh network, making it ideal for outdoor adventures, emergency preparedness, and remote operations.
+- **Link screen.** Shows the last packet's RSSI and SNR, a live link-margin bar, the average and worst margin over the last 16 packets, and your strongest direct neighbors.
+- **Battery screen.** Shows battery %, voltage and charge state, the time-left estimate, the battery-saver level and the outbox count.
+- **MeshBoost menu** under *System*: turn the battery saver, DM outbox and hop stretch on or off, and clear the outbox. Settings survive reboots (`/prefs/meshboost`).
+- Both screens can be hidden from *Display Options → Show/Hide Frames*.
 
-### Get Started
+### Range and signal tuning
 
-- 🔧 **[Building Instructions](https://meshtastic.org/docs/development/firmware/build)** - Learn how to compile the firmware from source.
-- ⚡ **[Flashing Instructions](https://meshtastic.org/docs/getting-started/flashing-firmware/)** - Install or update the firmware on your device.
+- **True link margin.** Stock signal bars use a fixed guess per preset. MeshBoost measures SNR against the real decode floor of your spreading factor (for example −17.5 dB on LongFast/SF11). The margin is how many dB of fade a link can take before packets stop decoding, which makes it a reliable number for aiming antennas, picking a mounting spot or judging a preset change. The grades are Edge < 0 dB, Weak < 4, Fair < 8, Good < 14, otherwise Strong.
 
-Join our community and help improve Meshtastic! 🚀
+## Build and flash (Windows, macOS or Linux)
 
-## Stats
+You need [VS Code](https://code.visualstudio.com/) with the [PlatformIO extension](https://platformio.org/install/ide?install=vscode), or the PlatformIO CLI.
 
-![Alt](https://repobeats.axiom.co/api/embed/8025e56c482ec63541593cc5bd322c19d5c0bdcf.svg "Repobeats analytics image")
+| Board | PlatformIO env |
+| --- | --- |
+| T-Beam v1.x (ESP32, AXP192/AXP2101) | `tbeam` |
+| T-Beam Supreme (ESP32-S3) | `tbeam-s3-core` |
+| T-Beam v0.7 | `tbeam0_7` |
+
+```sh
+git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
+cd MeshBoost
+pio run -e tbeam -t upload          # build and flash over USB
+pio device monitor -b 115200        # watch the log ("MeshBoost 1.0.0: ...")
+```
+
+In VS Code you can instead pick the env in the PlatformIO sidebar and click **Upload**.
+
+**Prebuilt images:** the repo includes a GitHub Actions workflow, *MeshBoost firmware build*, that builds `tbeam` and `tbeam-s3-core` on every push to `master` and attaches the `.bin` files to the run. GitHub turns off Actions on forks by default; enable them in the repo's **Actions** tab. Upstream Meshtastic's own CI workflows are in the repo too, and you can disable them there.
+
+To flash a prebuilt image on Windows, use the scripts in `bin/`: `device-install.bat -f firmware-...factory.bin` for a fresh install, or `device-update.bat -f firmware-....bin` to keep your settings.
+
+## Good to know
+
+- The outbox lives in RAM, so held messages are lost on reboot.
+- If you resend a failed DM by hand **and** the outbox later delivers its copy, the other person gets it twice. Clear the outbox from the menu if you resent manually.
+- A redelivery uses a new packet ID, because relays drop repeats of an ID they've already seen. That ID swap is why the delivery ACK is translated back to the original.
+- Log lines start with `MeshBoost:`, so `pio device monitor` shows exactly when a DM is held, redelivered or acknowledged and when the saver changes level.
+
+## Code map
+
+| Path | What |
+| --- | --- |
+| `src/meshboost/OutboxCore.h` | DM outbox state machine (pure, unit-tested) |
+| `src/meshboost/BatterySaverPolicy.h` | Battery saver levels and runtime estimator (pure, unit-tested) |
+| `src/meshboost/LinkMargin.h` | Decode floors, link margin and grades (pure, unit-tested) |
+| `src/meshboost/HopPolicy.h` | DM hop stretch rule (pure, unit-tested) |
+| `src/meshboost/MeshBoost.{h,cpp}` | Firmware glue: router hooks, settings file, background thread |
+| `src/graphics/draw/MeshBoostRenderer.cpp` | Link and Battery screens |
+| `test/test_meshboost_*` | Unity suites (`pio test -e native -f test_meshboost_outbox -f test_meshboost_policies`) |
+
+Hooks into upstream code are small and marked with `MESHTASTIC_EXCLUDE_MESHBOOST`. They live in `ReliableRouter.cpp`, `NextHopRouter.cpp`, `Default.cpp`, `GPSUpdateScheduling.cpp`, `Screen.cpp`, `MenuHandler.cpp` and `main.cpp`. Build with `-DMESHTASTIC_EXCLUDE_MESHBOOST=1` to get stock behavior back.
+
+## Upstream and license
+
+All the heavy lifting is the Meshtastic project's work: [meshtastic.org](https://meshtastic.org), [docs](https://meshtastic.org/docs/). This fork is not affiliated with or endorsed by Meshtastic LLC. Meshtastic® is a registered trademark of Meshtastic LLC.
+
+Licensed under GPL-3.0, the same as upstream (see `LICENSE`).

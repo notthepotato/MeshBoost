@@ -49,6 +49,7 @@
 #include "memory/MemAudit.h"
 #include "mesh/generated/meshtastic/config.pb.h"
 #include "meshUtils.h"
+#include "meshboost/MeshBoost.h"
 #include "modules/Modules.h"
 #ifdef MESHTASTIC_HEAP_WATERMARK_CHECK
 #include "memGet.h"
@@ -1107,6 +1108,10 @@ void setup()
 
     // Now that the mesh service is created, create any modules
     setupModules();
+
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    meshboost::meshBoostInit();
+#endif
 
 #if !MESHTASTIC_EXCLUDE_WAYPOINT
     waypointStore.loadFromFlash();

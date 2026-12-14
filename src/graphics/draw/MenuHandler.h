@@ -67,6 +67,7 @@ class menuHandler
         ThemeMenu,
         HamModeConfirm,
         LicensedToNormalConfirm,
+        MeshBoostMenu,
 #if HAS_LORA_FEM
         LoraFemLnaToggleMenu
 #endif
@@ -136,6 +137,7 @@ class menuHandler
     static void powerMenu();
     static void nodeNameLengthMenu();
     static void frameTogglesMenu();
+    static void meshBoostMenu();
     static void displayUnitsMenu();
     static void messageBubblesMenu();
     static void themeMenu();

@@ -1,0 +1,62 @@
+name: MeshBoost firmware build
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meshboost-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: MeshBoost unit tests
+    if: github.repository_owner != 'meshtastic'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-native-test
+
+      - name: Run MeshBoost suites
+        run: platformio test -e native -v -f test_meshboost_outbox -f test_meshboost_policies
+
+  firmware:
+    name: build-${{ matrix.env }}
+    if: github.repository_owner != 'meshtastic'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: tbeam
+            platform: esp32
+          - env: tbeam-s3-core
+            platform: esp32s3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build ${{ matrix.env }}
+        uses: meshtastic/gh-action-firmware@main
+        with:
+          pio_platform: ${{ matrix.platform }}
+          pio_env: ${{ matrix.env }}
+          pio_target: build
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: meshboost-${{ matrix.env }}
+          if-no-files-found: error
+          path: |
+            release/*.bin
+            release/*.mt.json
+            release/*.elf

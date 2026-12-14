@@ -7,6 +7,7 @@
 #include "configuration.h"
 #include "memGet.h"
 #include "mesh-pb-constants.h"
+#include "meshboost/MeshBoost.h"
 #include "modules/NodeInfoModule.h"
 #include "modules/RoutingModule.h"
 
@@ -31,6 +32,11 @@ ErrorCode ReliableRouter::send(meshtastic_MeshPacket *p)
         packetPool.release(p);
         return meshtastic_Routing_Error_NOT_AUTHORIZED;
     }
+
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    if (meshBoost)
+        meshBoost->prepareOutgoing(p);
+#endif
 
     const GlobalPacketId key(p);
     const bool retransmitting = p->want_ack;
@@ -95,6 +101,10 @@ void ReliableRouter::perhapsGenerateImplicitAckForOwnOverheard(const meshtastic_
 
 bool ReliableRouter::shouldFilterReceived(const meshtastic_MeshPacket *p)
 {
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    if (meshBoost)
+        meshBoost->onPacketHeard(p);
+#endif
     perhapsGenerateImplicitAckForOwnOverheard(p);
 
     /* At this point we have already deleted the pending retransmission if this packet was an (implicit) ACK to it.
@@ -195,6 +205,10 @@ void ReliableRouter::sniffReceived(const meshtastic_MeshPacket *p, const meshtas
             } else {
                 stopRetransmission(p->to, nakId);
             }
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+            if (meshBoost)
+                meshBoost->onAckOrNak(p, ackId, nakId);
+#endif
         }
     }
 

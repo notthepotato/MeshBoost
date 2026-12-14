@@ -1,0 +1,119 @@
+#pragma once
+#include "configuration.h"
+
+#include <stdint.h>
+
+#if defined(ARCH_STM32WL) && !defined(MESHTASTIC_EXCLUDE_MESHBOOST)
+#define MESHTASTIC_EXCLUDE_MESHBOOST 1
+#endif
+
+#define MESHBOOST_VERSION "1.0.0"
+
+namespace meshboost
+{
+// Stretch a periodic broadcast interval while the battery saver is engaged. Passthrough before init.
+uint32_t scaleBroadcastMs(uint32_t ms);
+// Stretch the GPS wake interval while the battery saver is engaged. Always-on GPS (<= 10 s) is left alone.
+uint32_t scaleGpsIntervalMs(uint32_t ms);
+} // namespace meshboost
+
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+
+#include "MeshTypes.h"
+#include "concurrency/OSThread.h"
+#include "meshboost/BatterySaverPolicy.h"
+#include "meshboost/LinkMargin.h"
+#include "meshboost/OutboxCore.h"
+
+namespace meshboost
+{
+
+struct Settings {
+    bool saverEnabled = true;
+    bool outboxEnabled = true;
+    bool hopStretchEnabled = true;
+};
+
+struct LinkSnapshot {
+    bool any = false;
+    float lastSnr = 0;
+    int32_t lastRssi = 0;
+    float lastMarginDb = 0;
+    uint32_t lastFrom = 0;
+    uint8_t lastRelay = 0;
+    uint8_t lastHops = 0;
+    uint32_t ageSecs = 0;
+    float avgMarginDb = 0;
+    float minMarginDb = 0;
+    uint8_t samples = 0;
+    uint8_t sf = 0;
+    float floorDb = 0;
+};
+
+class MeshBoost : private concurrency::OSThread
+{
+  public:
+    MeshBoost();
+
+    // Router hooks (all run on the main cooperative thread)
+    void prepareOutgoing(meshtastic_MeshPacket *p);
+    void onPacketHeard(const meshtastic_MeshPacket *p);
+    void onReliableSendFailed(const meshtastic_MeshPacket *p);
+    void onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, PacketId nakId);
+
+    uint8_t intervalMultiplier() const { return saver.multiplier(); }
+    BatterySaverPolicy::Level saverLevel() const { return saver.getLevel(); }
+    bool hasRuntimeEstimate() const { return runtime.hasEstimate(); }
+    uint32_t minutesRemaining() const;
+
+    LinkSnapshot linkSnapshot() const;
+    static uint8_t currentSpreadFactor();
+
+    uint8_t outboxWaiting() const { return outbox.waiting(); }
+    void clearOutbox();
+
+    const Settings &getSettings() const { return settings; }
+    void setSaverEnabled(bool on);
+    void setOutboxEnabled(bool on);
+    void setHopStretchEnabled(bool on);
+
+    void loadSettings();
+
+  protected:
+    int32_t runOnce() override;
+
+  private:
+    void saveSettings();
+    void updatePower(uint32_t now);
+    void sendPhoneAck(int slot);
+    void sendRedelivery(int slot, uint32_t now);
+    void freePacket(int slot);
+
+    Settings settings;
+    BatterySaverPolicy saver;
+    RuntimeEstimator runtime;
+    uint32_t lastPowerUpdateMs = 0;
+    bool powerUpdatedOnce = false;
+
+    OutboxCore outbox;
+    meshtastic_MeshPacket *packets[OutboxCore::CAPACITY] = {};
+
+    bool heardAny = false;
+    float lastSnr = 0;
+    int32_t lastRssi = 0;
+    uint32_t lastFrom = 0;
+    uint8_t lastRelay = 0;
+    uint8_t lastHops = 0;
+    uint32_t lastHeardMs = 0;
+    MarginWindow margins;
+};
+
+extern MeshBoost *meshBoost;
+
+void meshBoostInit();
+
+} // namespace meshboost
+
+using meshboost::meshBoost;
+
+#endif

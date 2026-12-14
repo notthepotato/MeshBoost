@@ -1,6 +1,7 @@
 #include "Default.h"
 
 #include "meshUtils.h"
+#include "meshboost/MeshBoost.h"
 
 // Convert seconds to ms, clamping at INT32_MAX (~24.86 days)
 static inline uint32_t secondsToMsClamped(uint32_t secs)
@@ -43,12 +44,12 @@ uint32_t Default::getConfiguredOrDefaultMsScaled(uint32_t configured, uint32_t d
     // If we are a router, we don't scale the value. It's already significantly higher.
     if (config.device.role == meshtastic_Config_DeviceConfig_Role_ROUTER ||
         config.device.role == meshtastic_Config_DeviceConfig_Role_ROUTER_LATE)
-        return getConfiguredOrDefaultMs(configured, defaultValue);
+        return meshboost::scaleBroadcastMs(getConfiguredOrDefaultMs(configured, defaultValue));
 
     // Additionally if we're a tracker or sensor, we want priority to send position and telemetry
     if (IS_ONE_OF(config.device.role, meshtastic_Config_DeviceConfig_Role_SENSOR, meshtastic_Config_DeviceConfig_Role_TRACKER,
                   meshtastic_Config_DeviceConfig_Role_TAK_TRACKER))
-        return getConfiguredOrDefaultMs(configured, defaultValue);
+        return meshboost::scaleBroadcastMs(getConfiguredOrDefaultMs(configured, defaultValue));
 
     // Saturate at INT32_MAX to match secondsToMsClamped: float→uint32_t when
     // out of range is UB, and the result is consumed as an int32_t downstream.
@@ -57,7 +58,7 @@ uint32_t Default::getConfiguredOrDefaultMsScaled(uint32_t configured, uint32_t d
     float coef = congestionScalingCoefficient(numOnlineNodes);
     if (static_cast<double>(base) * static_cast<double>(coef) >= static_cast<double>(MAX_MS))
         return MAX_MS;
-    return base * coef;
+    return meshboost::scaleBroadcastMs(static_cast<uint32_t>(base * coef));
 }
 
 uint32_t Default::getConfiguredOrDefaultMsScaled(uint32_t configured, uint32_t defaultValue, uint32_t numOnlineNodes,

@@ -48,12 +48,14 @@ extern NicheGraphics::BaseUIEInkDisplay *setupNicheGraphicsBaseUI();
 #include "draw/ClockRenderer.h"
 #include "draw/DebugRenderer.h"
 #include "draw/MenuHandler.h"
+#include "draw/MeshBoostRenderer.h"
 #include "draw/MessageRenderer.h"
 #include "draw/NodeListRenderer.h"
 #include "draw/NotificationRenderer.h"
 #include "draw/PowerBankPage.h"
 #include "draw/UIRenderer.h"
 #include "graphics/TFTColorRegions.h"
+#include "meshboost/MeshBoost.h"
 #include "modules/CannedMessageModule.h"
 #if HAS_TELEMETRY && HAS_SENSOR && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
 #include "modules/Telemetry/EnvironmentTelemetry.h"
@@ -121,9 +123,9 @@ namespace graphics
 
 // DEBUG
 #if BASEUI_HAS_GAMES
-#define NUM_EXTRA_FRAMES 4 // text message, debug frame, and the always-present games frame
+#define NUM_EXTRA_FRAMES 6 // text message, debug frame, the always-present games frame and two MeshBoost frames
 #else
-#define NUM_EXTRA_FRAMES 3 // text message and debug frame
+#define NUM_EXTRA_FRAMES 5 // text message, debug frame and two MeshBoost frames
 #endif
 // if defined a pixel will blink to show redraws
 // #define SHOW_REDRAWS
@@ -1556,12 +1558,28 @@ void Screen::setFrames(FrameFocus focus)
         indicatorIcons.push_back(icon_radio);
         PUSH_FRAME_TITLE("LoRa");
     }
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    if (RadioLibInterface::instance && !hiddenFrames.meshboost_link) {
+        fsi.positions.meshboostLink = numframes;
+        normalFrames[numframes++] = graphics::MeshBoostRenderer::drawLinkFrame;
+        indicatorIcons.push_back(icon_signal);
+        PUSH_FRAME_TITLE("Link");
+    }
+#endif
     if (!hiddenFrames.system) {
         fsi.positions.system = numframes;
         normalFrames[numframes++] = graphics::DebugRenderer::drawSystemScreen;
         indicatorIcons.push_back(icon_system);
         PUSH_FRAME_TITLE("System");
     }
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    if (!hiddenFrames.meshboost_battery) {
+        fsi.positions.meshboostBattery = numframes;
+        normalFrames[numframes++] = graphics::MeshBoostRenderer::drawBatteryFrame;
+        indicatorIcons.push_back(icon_power_bank);
+        PUSH_FRAME_TITLE("Battery");
+    }
+#endif
 #if HAS_POWERBANK
     if (powerBank && powerBank->hasDetail()) {
         fsi.positions.powerBank = numframes;
@@ -1779,6 +1797,12 @@ void Screen::toggleFrameVisibility(const std::string &frameName)
     if (frameName == "chirpy") {
         hiddenFrames.chirpy = !hiddenFrames.chirpy;
     }
+    if (frameName == "meshboost_link") {
+        hiddenFrames.meshboost_link = !hiddenFrames.meshboost_link;
+    }
+    if (frameName == "meshboost_battery") {
+        hiddenFrames.meshboost_battery = !hiddenFrames.meshboost_battery;
+    }
 
     // Save the new visibility state so it survives a reboot.
     saveFrameVisibility();
@@ -1816,6 +1840,10 @@ bool Screen::isFrameHidden(const std::string &frameName) const
         return hiddenFrames.show_favorites;
     if (frameName == "chirpy")
         return hiddenFrames.chirpy;
+    if (frameName == "meshboost_link")
+        return hiddenFrames.meshboost_link;
+    if (frameName == "meshboost_battery")
+        return hiddenFrames.meshboost_battery;
 
     return false;
 }
@@ -1852,6 +1880,9 @@ enum FrameVisBit : uint8_t {
     FVBIT_LORA = 13,
     FVBIT_SHOW_FAVORITES = 14,
     FVBIT_CHIRPY = 15,
+    // MeshBoost frames sit at the top of the mask so upstream's appends never collide with them.
+    FVBIT_MESHBOOST_LINK = 30,
+    FVBIT_MESHBOOST_BATTERY = 31,
 };
 
 struct __attribute__((packed)) FrameVisFile {
@@ -1901,6 +1932,8 @@ uint32_t Screen::packHiddenFrames() const
     setBit(mask, FVBIT_LORA, hiddenFrames.lora);
     setBit(mask, FVBIT_SHOW_FAVORITES, hiddenFrames.show_favorites);
     setBit(mask, FVBIT_CHIRPY, hiddenFrames.chirpy);
+    setBit(mask, FVBIT_MESHBOOST_LINK, hiddenFrames.meshboost_link);
+    setBit(mask, FVBIT_MESHBOOST_BATTERY, hiddenFrames.meshboost_battery);
     return mask;
 }
 
@@ -1930,6 +1963,8 @@ void Screen::applyHiddenFramesMask(uint32_t mask)
     hiddenFrames.lora = getBit(mask, FVBIT_LORA);
     hiddenFrames.show_favorites = getBit(mask, FVBIT_SHOW_FAVORITES);
     hiddenFrames.chirpy = getBit(mask, FVBIT_CHIRPY);
+    hiddenFrames.meshboost_link = getBit(mask, FVBIT_MESHBOOST_LINK);
+    hiddenFrames.meshboost_battery = getBit(mask, FVBIT_MESHBOOST_BATTERY);
 }
 
 bool Screen::isShowingModuleFrame(const MeshModule *m) const

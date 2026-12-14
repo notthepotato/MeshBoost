@@ -4,6 +4,7 @@
 #include "Throttle.h"
 #include "UptimeClock.h"
 #include "meshUtils.h"
+#include "meshboost/MeshBoost.h"
 #if !MESHTASTIC_EXCLUDE_TRACEROUTE
 #include "modules/TraceRouteModule.h"
 #endif
@@ -484,6 +485,10 @@ int32_t NextHopRouter::doRetransmissions()
                 setNextTx(&p);
             } else if (p.numRetransmissions == 0) {
                 if (isFromUs(p.packet)) {
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+                    if (meshBoost)
+                        meshBoost->onReliableSendFailed(p.packet);
+#endif
                     LOG_DEBUG("Reliable send failed, return nak fr=0x%08x,to=0x%08x,id=0x%08x", p.packet->from, p.packet->to,
                               p.packet->id);
                     sendAckNak(meshtastic_Routing_Error_MAX_RETRANSMIT, getFrom(p.packet), p.packet->id, p.packet->channel);
