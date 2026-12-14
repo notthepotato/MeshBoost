@@ -22,10 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-native-test
+      # The suites only cover header-only policy code, so they build straight against Unity on the host
+      # (seconds, with ASan/UBSan) instead of through the full portduino test build.
+      - name: Fetch Unity
+        run: git clone --depth 1 --branch v2.6.1 https://github.com/ThrowTheSwitch/Unity.git "$RUNNER_TEMP/unity"
 
       - name: Run MeshBoost suites
-        run: platformio test -e native -v -f test_meshboost_outbox -f test_meshboost_policies -f test_meshboost_api
+        run: bash test/meshboost_host/run.sh "$RUNNER_TEMP/unity"
 
   firmware:
     name: build-${{ matrix.env }}
