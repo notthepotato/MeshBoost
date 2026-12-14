@@ -60,3 +60,44 @@ jobs:
             release/*.bin
             release/*.mt.json
             release/*.elf
+
+  publish:
+    name: Publish firmware-latest release
+    needs: [unit-tests, firmware]
+    if: github.repository_owner != 'meshtastic' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: meshboost-*
+          path: dist
+
+      # Stable names, so the cyberdeck installer (and you) can always fetch
+      # .../releases/download/firmware-latest/meshboost-tbeam-update.bin
+      - name: Collect images
+        run: |
+          set -euo pipefail
+          mkdir out
+          for env in tbeam tbeam-s3-core; do
+            d="dist/meshboost-$env"
+            ls -la "$d"
+            app=$(find "$d" -maxdepth 1 -name "firmware-$env-*.bin" ! -name '*.factory.bin' ! -name '*-ota.bin' | head -1)
+            fac=$(find "$d" -maxdepth 1 -name "firmware-$env-*.factory.bin" | head -1)
+            [ -n "$app" ] && [ -n "$fac" ] || { echo "missing images for $env"; exit 1; }
+            cp "$app" "out/meshboost-$env-update.bin"
+            cp "$fac" "out/meshboost-$env-factory.bin"
+          done
+          (cd out && sha256sum *.bin > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - name: Replace the firmware-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete firmware-latest --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create firmware-latest out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "MeshBoost latest build (${GITHUB_SHA::7})" \
+            --notes "Automatic build of master at ${GITHUB_SHA::7}. meshboost-<board>-update.bin keeps your settings (flash at 0x10000); meshboost-<board>-factory.bin is a full install (flash at 0x0, erases settings)."

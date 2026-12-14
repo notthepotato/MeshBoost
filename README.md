@@ -79,9 +79,21 @@ pio device monitor -b 115200        # watch the log ("MeshBoost 1.0.0: ...")
 
 In VS Code you can instead pick the env in the PlatformIO sidebar and click **Upload**.
 
-**Prebuilt images:** the repo includes a GitHub Actions workflow, *MeshBoost firmware build*, that builds `tbeam` and `tbeam-s3-core` on every push to `master` and attaches the `.bin` files to the run. GitHub turns off Actions on forks by default; enable them in the repo's **Actions** tab. Upstream Meshtastic's own CI workflows are in the repo too, and you can disable them there.
+**Prebuilt images:** every push to `master` runs the *MeshBoost firmware build* workflow. It runs the unit tests, builds `tbeam` and `tbeam-s3-core`, and replaces the [`firmware-latest` release](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest) with:
 
-To flash a prebuilt image on Windows, use the scripts in `bin/`: `device-install.bat -f firmware-...factory.bin` for a fresh install, or `device-update.bat -f firmware-....bin` to keep your settings.
+| File | Flash at | Use |
+| --- | --- | --- |
+| `meshboost-tbeam-update.bin` | `0x10000` | Update a T-Beam that already runs Meshtastic; keeps your settings |
+| `meshboost-tbeam-factory.bin` | `0x0` | Full install; erases settings |
+| `meshboost-tbeam-s3-core-*.bin` | same | T-Beam Supreme |
+
+```sh
+esptool.py --chip esp32 --baud 921600 write_flash 0x10000 meshboost-tbeam-update.bin
+```
+
+The Mini-Cyberdeck installer can download and flash these for you (`bash install-mesh.sh`). Upstream Meshtastic's CI workflows aren't included; this repo only runs its own build.
+
+On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboost-tbeam-update.bin` keeps settings, and `device-install.bat -f meshboost-tbeam-factory.bin` is a fresh install.
 
 ## Good to know
 
