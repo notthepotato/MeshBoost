@@ -25,7 +25,7 @@ jobs:
       - uses: ./.github/actions/setup-native-test
 
       - name: Run MeshBoost suites
-        run: platformio test -e native -v -f test_meshboost_outbox -f test_meshboost_policies
+        run: platformio test -e native -v -f test_meshboost_outbox -f test_meshboost_policies -f test_meshboost_api
 
   firmware:
     name: build-${{ matrix.env }}

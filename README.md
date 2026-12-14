@@ -27,6 +27,39 @@ Based on Meshtastic **2.8.3** (`v2.8.3.65961e2`), which upstream ships as an alp
 
 - **True link margin.** Stock signal bars use a fixed guess per preset. MeshBoost measures SNR against the real decode floor of your spreading factor (for example −17.5 dB on LongFast/SF11). The margin is how many dB of fade a link can take before packets stop decoding, which makes it a reliable number for aiming antennas, picking a mounting spot or judging a preset change. The grades are Edge < 0 dB, Weak < 4, Fair < 8, Good < 14, otherwise Strong.
 
+### Cyberdeck / computer control
+
+Plug the T-Beam into a computer by USB (or reach it over Wi-Fi) and MeshBoost's status and switches are available to the connected app. The [Mini-Cyberdeck](https://github.com/notthepotato/Mini-Cyberdeck) **MESH** page uses this: it shows chat, the node list with link margins, battery time left, and toggles the saver, outbox and hop stretch from the deck's keyboard.
+
+The channel is a normal Meshtastic API packet on private portnum **300**, addressed to the node's own number. Only the locally connected client is answered; nothing on this port is ever sent over the air. Send one of these ASCII commands as the payload:
+
+`status` · `saver on` · `saver off` · `outbox on` · `outbox off` · `outbox clear` · `hops on` · `hops off`
+
+Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
+
+```json
+{"v":"1.0.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+ "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0]}
+```
+
+| Key | Fields, in order |
+| --- | --- |
+| `bat` | has battery, %, mV, external power, charging, minutes left (0 = still learning) |
+| `sv` | saver enabled, level (0 off, 1 save, 2 deep), interval multiplier |
+| `ob` | outbox enabled, messages waiting |
+| `hs` | hop stretch enabled |
+| `lk` | heard anything, RSSI, SNR, margin dB, average margin, worst margin, samples, spreading factor, seconds since last packet, last sender node number, hops of last packet |
+
+From the Meshtastic Python library, send a command with:
+
+```python
+import meshtastic.serial_interface
+iface = meshtastic.serial_interface.SerialInterface()
+iface.sendData(b"saver off", destinationId=iface.myInfo.my_node_num, portNum=300)
+```
+
+The reply arrives as an ordinary received packet on port 300.
+
 ## Build and flash (Windows, macOS or Linux)
 
 You need [VS Code](https://code.visualstudio.com/) with the [PlatformIO extension](https://platformio.org/install/ide?install=vscode), or the PlatformIO CLI.
@@ -66,8 +99,10 @@ To flash a prebuilt image on Windows, use the scripts in `bin/`: `device-install
 | `src/meshboost/LinkMargin.h` | Decode floors, link margin and grades (pure, unit-tested) |
 | `src/meshboost/HopPolicy.h` | DM hop stretch rule (pure, unit-tested) |
 | `src/meshboost/MeshBoost.{h,cpp}` | Firmware glue: router hooks, settings file, background thread |
+| `src/meshboost/ApiProtocol.h` | Port-300 command parser and status JSON (pure, unit-tested) |
+| `src/meshboost/MeshBoostModule.{h,cpp}` | Answers the connected app on port 300 |
 | `src/graphics/draw/MeshBoostRenderer.cpp` | Link and Battery screens |
-| `test/test_meshboost_*` | Unity suites (`pio test -e native -f test_meshboost_outbox -f test_meshboost_policies`) |
+| `test/test_meshboost_*` | Unity suites (`pio test -e native -f test_meshboost_outbox -f test_meshboost_policies -f test_meshboost_api`) |
 
 Hooks into upstream code are small and marked with `MESHTASTIC_EXCLUDE_MESHBOOST`. They live in `ReliableRouter.cpp`, `NextHopRouter.cpp`, `Default.cpp`, `GPSUpdateScheduling.cpp`, `Screen.cpp`, `MenuHandler.cpp` and `main.cpp`. Build with `-DMESHTASTIC_EXCLUDE_MESHBOOST=1` to get stock behavior back.
 

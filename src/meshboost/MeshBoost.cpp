@@ -13,6 +13,7 @@
 #include "airtime.h"
 #include "meshUtils.h"
 #include "meshboost/HopPolicy.h"
+#include "meshboost/MeshBoostModule.h"
 #include "modules/RoutingModule.h"
 #include <new>
 
@@ -345,6 +346,7 @@ void meshBoostInit()
         return;
     meshBoost = new MeshBoost();
     meshBoost->loadSettings();
+    meshBoostModule = new MeshBoostModule();
     LOG_INFO("MeshBoost %s: saver=%d outbox=%d hopstretch=%d", MESHBOOST_VERSION, meshBoost->getSettings().saverEnabled,
              meshBoost->getSettings().outboxEnabled, meshBoost->getSettings().hopStretchEnabled);
 }
