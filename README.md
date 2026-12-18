@@ -83,15 +83,28 @@ In VS Code you can instead pick the env in the PlatformIO sidebar and click **Up
 
 | File | Flash at | Use |
 | --- | --- | --- |
-| `meshboost-tbeam-update.bin` | `0x10000` | Update a T-Beam that already runs Meshtastic; keeps your settings |
-| `meshboost-tbeam-factory.bin` | `0x0` | Full install; erases settings |
+| `meshboost-tbeam-update.bin` | `0x10000` | Update a T-Beam that already runs Meshtastic 2.x; keeps your settings |
+| `meshboost-tbeam-factory.bin` | `0x0` | Full install; erases settings. Use this the first time on a board that came with LilyGO's factory firmware, TinyUF2 or SoftRF |
 | `meshboost-tbeam-s3-core-*.bin` | same | T-Beam Supreme |
 
 ```sh
+# update (keeps settings)
 esptool.py --chip esp32 --baud 921600 write_flash 0x10000 meshboost-tbeam-update.bin
+# full install
+esptool.py --chip esp32 erase_flash
+esptool.py --chip esp32 --baud 921600 write_flash 0x0 meshboost-tbeam-factory.bin
 ```
 
-The Mini-Cyberdeck installer can download and flash these for you (`bash install-mesh.sh`). Upstream Meshtastic's CI workflows aren't included; this repo only runs its own build.
+The update image only replaces the app, so it starts only if the board already
+has Meshtastic's partition table. On a board laid out for other firmware it
+won't start at all: the screen stays dark or shows static, and nothing answers
+on USB. Do the full install there. If the board doesn't answer esptool, hold
+**BOOT**, press and release **RST**, then let go of **BOOT** to put it in
+download mode.
+
+The Mini-Cyberdeck installer can download and flash these for you
+(`bash install-mesh.sh --flash`). It checks the board's partition table first,
+picks the update or the full install to match, and then watches the board start. Upstream Meshtastic's CI workflows aren't included; this repo only runs its own build.
 
 On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboost-tbeam-update.bin` keeps settings, and `device-install.bat -f meshboost-tbeam-factory.bin` is a fresh install.
 
