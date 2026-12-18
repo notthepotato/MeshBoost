@@ -83,8 +83,8 @@ In VS Code you can instead pick the env in the PlatformIO sidebar and click **Up
 
 | File | Flash at | Use |
 | --- | --- | --- |
-| `meshboost-tbeam-update.bin` | `0x10000` | Update a T-Beam that already runs Meshtastic 2.x; keeps your settings |
-| `meshboost-tbeam-factory.bin` | `0x0` | Full install; erases settings. Use this the first time on a board that came with LilyGO's factory firmware, TinyUF2 or SoftRF |
+| `meshboost-tbeam-update.bin` | `0x10000` | Update a T-Beam that already runs MeshBoost or Meshtastic 2.8+; keeps your settings |
+| `meshboost-tbeam-factory.bin` | `0x0` | Full install; erases settings. Use this the first time, coming from Meshtastic 2.7 or older, LilyGO's factory firmware, TinyUF2 or SoftRF |
 | `meshboost-tbeam-s3-core-*.bin` | same | T-Beam Supreme |
 
 ```sh
@@ -95,10 +95,11 @@ esptool.py --chip esp32 erase_flash
 esptool.py --chip esp32 --baud 921600 write_flash 0x0 meshboost-tbeam-factory.bin
 ```
 
-The update image only replaces the app, so it starts only if the board already
-has Meshtastic's partition table. On a board laid out for other firmware it
-won't start at all: the screen stays dark or shows static, and nothing answers
-on USB. Do the full install there. If the board doesn't answer esptool, hold
+The update image only replaces the app and keeps the settings files. MeshBoost
+is built on Meshtastic 2.8, which stores settings in a new format, so over
+Meshtastic 2.7 or older (or a board laid out for other firmware) it restarts
+over and over: the screen stays dark or shows static, and nothing answers on
+USB. Do the full install there, then set the region again. If the board doesn't answer esptool, hold
 **BOOT**, press and release **RST**, then let go of **BOOT** to put it in
 download mode.
 
