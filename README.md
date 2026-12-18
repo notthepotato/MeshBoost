@@ -73,11 +73,25 @@ You need [VS Code](https://code.visualstudio.com/) with the [PlatformIO extensio
 ```sh
 git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
-pio run -e tbeam -t upload          # build and flash over USB
-pio device monitor -b 115200        # watch the log ("MeshBoost 1.0.0: ...")
+pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
+pio run -e tbeam-s3-core -t upload   # build and flash over USB
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.0.0: ...")
 ```
 
-In VS Code you can instead pick the env in the PlatformIO sidebar and click **Upload**.
+Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default
+env is `tbeam-s3-core`. Another board's build (for example upstream's old default,
+`heltec-v3`) still flashes onto a Supreme, but it drives the wrong screen (static)
+and talks on the wrong serial pins, so nothing answers on USB.
+
+**Erase the first time.** `-t upload` doesn't erase, so it keeps the old settings
+files. MeshBoost is built on Meshtastic 2.8, which stores settings in a new
+format; coming from Meshtastic 2.7 or older (or other firmware), the node restarts
+over and over until you run `-t erase` once and upload again. After the erase, set
+the region again in the Meshtastic app. Later uploads don't need the erase.
+
+In VS Code, pick the env in the PlatformIO sidebar (**tbeam-s3-core > Platform >
+Erase Flash**, then **General > Upload**) rather than the generic Upload button in
+the status bar.
 
 **Prebuilt images:** every push to `master` runs the *MeshBoost firmware build* workflow. It runs the unit tests, builds `tbeam` and `tbeam-s3-core`, and replaces the [`firmware-latest` release](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest) with:
 
