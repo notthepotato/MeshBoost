@@ -86,22 +86,25 @@ struct ApiStatus {
     uint32_t ageSecs = 0;
     uint32_t lastFrom = 0;
     uint8_t lastHops = 0;
+    // API clients receiving packets right now (USB, Bluetooth, TCP), and how many of them are on Bluetooth
+    uint8_t clients = 0;
+    uint8_t bleClients = 0;
 };
 
 // Compact JSON (arrays keep it inside one 233-byte Meshtastic payload). Field order is part of the protocol:
 //   "bat": [has, pct, mv, ext, chg, minLeft]   "sv": [on, level, mult]   "ob": [on, waiting]   "hs": on
-//   "lk":  [any, rssi, snr, margin, avg, min, samples, sf, ageSecs, lastFrom, lastHops]
+//   "lk":  [any, rssi, snr, margin, avg, min, samples, sf, ageSecs, lastFrom, lastHops]   "cl": [clients, bluetooth]
 // Returns the length written, or 0 if it did not fit.
 inline size_t formatApiStatus(char *out, size_t cap, const char *version, const ApiStatus &s)
 {
     const int n = snprintf(out, cap,
                            "{\"v\":\"%s\",\"ok\":%d,\"bat\":[%d,%u,%d,%d,%d,%lu],\"sv\":[%d,%u,%u],\"ob\":[%d,%u],\"hs\":%d,"
-                           "\"lk\":[%d,%ld,%.1f,%.1f,%.1f,%.1f,%u,%u,%lu,%lu,%u]}",
+                           "\"lk\":[%d,%ld,%.1f,%.1f,%.1f,%.1f,%u,%u,%lu,%lu,%u],\"cl\":[%u,%u]}",
                            version, s.ok ? 1 : 0, s.hasBattery ? 1 : 0, s.batteryPct, s.batteryMv, s.externalPower ? 1 : 0,
                            s.charging ? 1 : 0, (unsigned long)s.minutesLeft, s.saverOn ? 1 : 0, s.saverLevel, s.saverMult,
                            s.outboxOn ? 1 : 0, s.outboxWaiting, s.hopsOn ? 1 : 0, s.linkAny ? 1 : 0, (long)s.rssi, (double)s.snr,
                            (double)s.marginDb, (double)s.avgMarginDb, (double)s.minMarginDb, s.samples, s.sf,
-                           (unsigned long)s.ageSecs, (unsigned long)s.lastFrom, s.lastHops);
+                           (unsigned long)s.ageSecs, (unsigned long)s.lastFrom, s.lastHops, s.clients, s.bleClients);
     return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 

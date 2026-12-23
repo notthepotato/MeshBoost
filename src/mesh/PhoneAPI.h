@@ -195,6 +195,12 @@ class PhoneAPI
     bool isConnected() { return state != STATE_SEND_NOTHING; }
     bool isSendingPackets() { return state == STATE_SEND_PACKETS; }
 
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    /// MeshBoost queued a packet copy for this connection only: tell its client to read (BLE reads only when notified).
+    void meshBoostWake();
+    bool meshBoostIsBluetooth() const { return api_type == TYPE_BLE; }
+#endif
+
 #ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL
     /// Per-connection auth: tracked in a small file-scope slot table keyed
     /// by PhoneAPI*. Adding state members directly to PhoneAPI broke

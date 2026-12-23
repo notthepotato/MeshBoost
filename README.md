@@ -2,7 +2,7 @@
 
 MeshBoost is a fork of the [Meshtastic firmware](https://github.com/meshtastic/firmware) tuned for the **LILYGO T-Beam**. It stays fully compatible with stock Meshtastic: same radio protocol, same encryption, and the official Android, iOS and web apps all work. It talks to regular Meshtastic nodes on the same mesh.
 
-Based on Meshtastic **2.8.3** (`v2.8.3.65961e2`), which upstream ships as an alpha; their stable channel is still 2.7.x. All other boards still build, but the T-Beam is the one this fork targets.
+Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes since, heading for 2.8.4), which upstream ships as alphas; their stable channel is still 2.7.x. All other boards still build, but the T-Beam is the one this fork targets.
 
 ## What it adds
 
@@ -27,6 +27,10 @@ Based on Meshtastic **2.8.3** (`v2.8.3.65961e2`), which upstream ships as an alp
 
 - **True link margin.** Stock signal bars use a fixed guess per preset. MeshBoost measures SNR against the real decode floor of your spreading factor (for example −17.5 dB on LongFast/SF11). The margin is how many dB of fade a link can take before packets stop decoding, which makes it a reliable number for aiming antennas, picking a mounting spot or judging a preset change. The grades are Edge < 0 dB, Weak < 4, Fair < 8, Good < 14, otherwise Strong.
 
+### Phone app and computer at the same time
+
+Stock firmware has one queue of packets for all connected apps, so with the phone app on Bluetooth and a computer on USB, each message reaches whichever app reads first and both miss some. MeshBoost gives every connected app its own copy of each packet and send status, so the Meshtastic app and the cyberdeck can stay connected together. Each app can fall up to 8 packets behind before the oldest copy is dropped. MeshBoost's own status replies (port 300) go only to the app that asked for them, so they don't wake the phone.
+
 ### Cyberdeck / computer control
 
 Plug the T-Beam into a computer by USB (or reach it over Wi-Fi) and MeshBoost's status and switches are available to the connected app. The [Mini-Cyberdeck](https://github.com/notthepotato/Mini-Cyberdeck) **MESH** page uses this: it shows chat, the node list with link margins, battery time left, and toggles the saver, outbox and hop stretch from the deck's keyboard.
@@ -38,8 +42,8 @@ The channel is a normal Meshtastic API packet on private portnum **300**, addres
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.0.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
- "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0]}
+{"v":"1.1.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+ "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
 | Key | Fields, in order |
@@ -49,6 +53,7 @@ Each command gets one reply packet on port 300 (`request_id` = your packet's id)
 | `ob` | outbox enabled, messages waiting |
 | `hs` | hop stretch enabled |
 | `lk` | heard anything, RSSI, SNR, margin dB, average margin, worst margin, samples, spreading factor, seconds since last packet, last sender node number, hops of last packet |
+| `cl` | connected apps receiving packets (including the one asking), how many of them are on Bluetooth (1.1.0+) |
 
 From the Meshtastic Python library, send a command with:
 
@@ -75,7 +80,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.0.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.1.0: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default

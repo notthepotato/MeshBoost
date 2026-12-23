@@ -64,11 +64,13 @@ void test_status_layout_is_pinned(void)
     s.sf = 11;
     s.ageSecs = 12;
     s.lastFrom = 0x1234abcd;
+    s.clients = 2;
+    s.bleClients = 1;
     char buf[233];
     const size_t n = meshboost::formatApiStatus(buf, sizeof(buf), "1.0.0", s);
     TEST_ASSERT_TRUE(n > 0);
     const char *want = "{\"v\":\"1.0.0\",\"ok\":1,\"bat\":[1,87,3980,0,0,580],\"sv\":[1,1,2],\"ob\":[1,1],\"hs\":1,"
-                       "\"lk\":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0]}";
+                       "\"lk\":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],\"cl\":[2,1]}";
     TEST_ASSERT_EQUAL_INT((int)strlen(want), (int)n);
     TEST_ASSERT_TRUE(strcmp(want, buf) == 0);
 }
@@ -88,6 +90,7 @@ void test_widest_status_fits_one_payload(void)
     s.marginDb = s.avgMarginDb = s.minMarginDb = -99999.9f;
     s.samples = s.sf = s.lastHops = 255;
     s.ageSecs = s.lastFrom = 4294967295u;
+    s.clients = s.bleClients = 255;
     char buf[233];
     TEST_ASSERT_TRUE(meshboost::formatApiStatus(buf, sizeof(buf), "10.10.10", s) > 0);
 }

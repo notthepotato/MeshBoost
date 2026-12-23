@@ -5,6 +5,7 @@
 #include "MeshService.h"
 #include "NodeDB.h"
 #include "PowerStatus.h"
+#include "meshboost/ApiFanoutGlue.h"
 #include "meshboost/ApiProtocol.h"
 
 namespace meshboost
@@ -17,6 +18,7 @@ MeshBoostModule::MeshBoostModule() : SinglePortModule("MeshBoost", static_cast<m
 static ApiStatus collectStatus()
 {
     ApiStatus s;
+    fanoutCountClients(&s.clients, &s.bleClients);
     if (powerStatus) {
         s.hasBattery = powerStatus->getHasBattery();
         s.batteryPct = s.hasBattery ? powerStatus->getBatteryChargePercent() : 0;
@@ -102,7 +104,10 @@ ProcessMessage MeshBoostModule::handleReceived(const meshtastic_MeshPacket &mp)
     const size_t n = formatApiStatus(reinterpret_cast<char *>(reply->decoded.payload.bytes), sizeof(reply->decoded.payload.bytes),
                                      MESHBOOST_VERSION, status);
     reply->decoded.payload.size = n;
-    service->sendToPhone(reply);
+    // Only to the clients that asked on this channel (the cyberdeck), so a phone app connected at the same
+    // time isn't woken every couple of seconds for a packet it would ignore.
+    if (!fanoutDeliverMeshBoostReply(reply))
+        service->sendToPhone(reply);
     return ProcessMessage::STOP;
 }
 

@@ -26,6 +26,7 @@
 #include "concurrency/LockGuard.h"
 #include "graphics/ScreenMirror.h"
 #include "main.h"
+#include "meshboost/ApiFanoutGlue.h"
 #include "modules/NodeInfoModule.h"
 #include "modules/RoutingModule.h"
 #include "xmodem.h"
@@ -318,11 +319,17 @@ PhoneAPI::PhoneAPI()
 {
     lastContactMsec = Time::skipZero(Time::getMillis());
     std::fill(std::begin(recentToRadioPacketIds), std::end(recentToRadioPacketIds), 0);
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    meshboost::fanoutRegister(this);
+#endif
 }
 
 PhoneAPI::~PhoneAPI()
 {
     close();
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    meshboost::fanoutUnregister(this);
+#endif
 #ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL
     // Free the auth slot unconditionally, regardless of whether close()'s
     // slot-clear branch ran (it skips when state == STATE_SEND_NOTHING).
@@ -458,6 +465,9 @@ void PhoneAPI::close()
         releasePhonePacket(); // Don't leak phone packets on shutdown
         releaseQueueStatusPhonePacket();
         releaseMqttClientProxyPhonePacket();
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+        meshboost::fanoutDrop(this);
+#endif
         releaseClientNotification();
         onConnectionChanged(false);
         fromRadioScratch = {};
@@ -1809,8 +1819,20 @@ bool PhoneAPI::available()
         prefetchNodeInfos();
         return true;
     case STATE_SEND_PACKETS: {
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+        // MeshBoost: copies of what other connected clients took from the shared queues come first, and what we take
+        // from them is copied to the others, so the phone app and a computer can be connected at the same time.
+        if (!queueStatusPacketForPhone)
+            queueStatusPacketForPhone = meshboost::fanoutTakeStatus(this);
+        if (!queueStatusPacketForPhone) {
+            queueStatusPacketForPhone = service->getQueueStatusForPhone();
+            if (queueStatusPacketForPhone)
+                meshboost::fanoutShareStatus(this, *queueStatusPacketForPhone);
+        }
+#else
         if (!queueStatusPacketForPhone)
             queueStatusPacketForPhone = service->getQueueStatusForPhone();
+#endif
         if (!mqttClientProxyMessageForPhone)
             mqttClientProxyMessageForPhone = service->getMqttClientProxyMessageForPhone();
         if (!clientNotification)
@@ -1840,8 +1862,24 @@ bool PhoneAPI::available()
 #endif
 #endif
 
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+        if (!packetForPhone)
+            packetForPhone = meshboost::fanoutTakePacket(this);
+        // A few tries, so a skipped MeshBoost status reply doesn't hide the packet queued behind it.
+        for (int tries = 0; !packetForPhone && tries < 4; tries++) {
+            packetForPhone = service->getForPhone();
+            if (!packetForPhone)
+                break;
+            meshboost::fanoutSharePacket(this, *packetForPhone);
+            if (!meshboost::fanoutWants(this, *packetForPhone)) {
+                service->releaseToPool(packetForPhone);
+                packetForPhone = NULL;
+            }
+        }
+#else
         if (!packetForPhone)
             packetForPhone = service->getForPhone();
+#endif
         hasPacket = !!packetForPhone;
         if (hasPacket)
             return true;
@@ -2164,9 +2202,20 @@ bool PhoneAPI::handleToRadioPacket(meshtastic_MeshPacket &p)
                   meshtastic_PortNum_WAYPOINT_APP, meshtastic_PortNum_ALERT_APP, meshtastic_PortNum_TELEMETRY_APP,
                   meshtastic_PortNum_TEXT_MESSAGE_APP))
         lastPortNumToRadio[p.decoded.portnum] = millis();
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    meshboost::fanoutNoteSent(this, p);
+#endif
     service->handleToRadio(p);
     return true;
 }
+
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+void PhoneAPI::meshBoostWake()
+{
+    if (state == STATE_SEND_PACKETS)
+        onNowHasData(service->fromNum.load());
+}
+#endif
 
 /// If the mesh service tells us fromNum has changed, tell the phone
 int PhoneAPI::onNotify(uint32_t newValue)
