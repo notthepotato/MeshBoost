@@ -4,6 +4,7 @@
 
 #include "MeshService.h"
 #include "MeshTypes.h"
+#include "NodeDB.h"
 #include "PhoneAPI.h"
 #include "concurrency/LockGuard.h"
 #include "meshboost/ApiFanout.h"
@@ -74,6 +75,13 @@ void releaseStatus(meshtastic_QueueStatus *s)
 {
     queueStatusPool.release(s);
 }
+
+// Tell each target its copy is waiting (a Bluetooth phone only reads when notified). Called without the lock held.
+void wake(const void *const *targets, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        static_cast<PhoneAPI *>(const_cast<void *>(targets[i]))->meshBoostWake();
+}
 } // namespace
 
 void fanoutRegister(PhoneAPI *client)
@@ -123,6 +131,24 @@ void fanoutNoteSent(PhoneAPI *client, const meshtastic_MeshPacket &p)
         usesMeshBoost[i] = true;
 }
 
+void fanoutShareSentText(PhoneAPI *client, const meshtastic_MeshPacket &p)
+{
+    if (p.which_payload_variant != meshtastic_MeshPacket_decoded_tag || p.decoded.portnum != meshtastic_PortNum_TEXT_MESSAGE_APP ||
+        !nodeDB)
+        return;
+    meshtastic_MeshPacket copy = p;
+    copy.from = nodeDB->getNodeNum(); // clients send with from = 0
+    const void *targets[MAX_CLIENTS];
+    size_t n;
+    {
+        concurrency::LockGuard g(fanoutLock());
+        n = receivingClients(client, true, targets);
+        if (!n || !packetHub.share(client, copy, targets, n, copyPacket, releasePacket))
+            return;
+    }
+    wake(targets, n);
+}
+
 bool fanoutWants(PhoneAPI *client, const meshtastic_MeshPacket &p)
 {
     if (!isMeshBoostReply(p))
@@ -130,13 +156,6 @@ bool fanoutWants(PhoneAPI *client, const meshtastic_MeshPacket &p)
     concurrency::LockGuard g(fanoutLock());
     const int i = indexOf(client);
     return i < 0 || usesMeshBoost[i]; // unregistered (registry full): old behavior, take everything
-}
-
-// Tell each target its copy is waiting (a Bluetooth phone only reads when notified). Called without the lock held.
-void wake(const void *const *targets, size_t n)
-{
-    for (size_t i = 0; i < n; i++)
-        static_cast<PhoneAPI *>(const_cast<void *>(targets[i]))->meshBoostWake();
 }
 
 void fanoutSharePacket(PhoneAPI *source, const meshtastic_MeshPacket &p)

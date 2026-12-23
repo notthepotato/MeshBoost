@@ -24,6 +24,10 @@ void fanoutShareStatus(PhoneAPI *source, const meshtastic_QueueStatus &s);
 // A packet `client` sent to the radio. Clients that use the MeshBoost status channel get its replies; others
 // (the phone app) never see them.
 void fanoutNoteSent(PhoneAPI *client, const meshtastic_MeshPacket &p);
+// A text message `client` is sending. The firmware never echoes what a client sends back to any client, so the
+// cyberdeck would miss everything typed on the phone; clients that use the MeshBoost channel get a copy.
+void fanoutShareSentText(PhoneAPI *client, const meshtastic_MeshPacket &p);
+
 // Whether `client` should be handed `p` at all.
 bool fanoutWants(PhoneAPI *client, const meshtastic_MeshPacket &p);
 

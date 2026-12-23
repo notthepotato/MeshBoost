@@ -2204,6 +2204,7 @@ bool PhoneAPI::handleToRadioPacket(meshtastic_MeshPacket &p)
         lastPortNumToRadio[p.decoded.portnum] = millis();
 #if !MESHTASTIC_EXCLUDE_MESHBOOST
     meshboost::fanoutNoteSent(this, p);
+    meshboost::fanoutShareSentText(this, p);
 #endif
     service->handleToRadio(p);
     return true;

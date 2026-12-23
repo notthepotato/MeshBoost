@@ -29,7 +29,7 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 
 ### Phone app and computer at the same time
 
-Stock firmware has one queue of packets for all connected apps, so with the phone app on Bluetooth and a computer on USB, each message reaches whichever app reads first and both miss some. MeshBoost gives every connected app its own copy of each packet and send status, so the Meshtastic app and the cyberdeck can stay connected together. Each app can fall up to 8 packets behind before the oldest copy is dropped. MeshBoost's own status replies (port 300) go only to the app that asked for them, so they don't wake the phone.
+Stock firmware has one queue of packets for all connected apps, so with the phone app on Bluetooth and a computer on USB, each message reaches whichever app reads first and both miss some. MeshBoost gives every connected app its own copy of each packet and send status, so the Meshtastic app and the cyberdeck can stay connected together. Each app can fall up to 8 packets behind before the oldest copy is dropped. MeshBoost's own status replies (port 300) go only to the app that asked for them, so they don't wake the phone. Stock firmware also never shows one app what another app sent, so text messages typed in the phone app are copied to apps that use MeshBoost's status channel (the cyberdeck), which shows them as yours with their delivery receipts.
 
 ### Cyberdeck / computer control
 
