@@ -2213,7 +2213,7 @@ bool PhoneAPI::handleToRadioPacket(meshtastic_MeshPacket &p)
 void PhoneAPI::meshBoostWake()
 {
     if (state == STATE_SEND_PACKETS)
-        onNowHasData(service->fromNum.load());
+        onNowHasData(fromRadioNum); // any value: a notify makes the client read until the queue is empty
 }
 #endif
 
