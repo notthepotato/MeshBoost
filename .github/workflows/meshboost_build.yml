@@ -187,8 +187,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
+      pages: read
+    outputs:
+      ready: ${{ steps.pages.outputs.on }}
     steps:
       - name: Is GitHub Pages on?
         id: pages
@@ -214,10 +215,22 @@ jobs:
           gh release download firmware-latest -R "$GITHUB_REPOSITORY" -p 'meshboost-*.bin' -D images
           web-flasher/build.sh images site
 
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         if: steps.pages.outputs.on
         with:
           path: site
 
-      - uses: actions/deploy-pages@v4
-        if: steps.pages.outputs.on
+  deploy-install-page:
+    name: Publish install page
+    needs: [install-page]
+    if: needs.install-page.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment
