@@ -26,10 +26,10 @@ namespace
 {
 using Ids = std::vector<uint32_t>;
 
-class Client : public PhoneAPI
+class ApiClient : public PhoneAPI
 {
   public:
-    explicit Client(bool bluetooth) { api_type = bluetooth ? TYPE_BLE : TYPE_SERIAL; }
+    explicit ApiClient(bool bluetooth) { api_type = bluetooth ? TYPE_BLE : TYPE_SERIAL; }
 
     // The config-only handshake, up to where packets flow.
     void connect()
@@ -92,8 +92,8 @@ GlobalState *savedState = nullptr;
 MeshService *mockService = nullptr;
 TestRouter *testRouter = nullptr;
 NodeDB *testNodeDB = nullptr;
-Client *phone = nullptr;
-Client *deck = nullptr;
+ApiClient *phone = nullptr;
+ApiClient *deck = nullptr;
 
 void configureTestChannels()
 {
@@ -140,8 +140,8 @@ void setUp(void)
     nodeDB = testNodeDB = new NodeDB();
     configureTestChannels();
     router = testRouter = new TestRouter();
-    phone = new Client(true);
-    deck = new Client(false);
+    phone = new ApiClient(true);
+    deck = new ApiClient(false);
     heartbeatReceived = false;
 }
 
