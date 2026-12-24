@@ -79,6 +79,44 @@ class OutboxCore
         return slot;
     }
 
+    // A message held before a restart. Returns its slot, or -1 when there is no room or its time is up.
+    int restore(uint32_t dest, uint32_t packetId, uint8_t rounds, uint8_t handoffs, bool refused, uint32_t ageMs, uint32_t nowMs)
+    {
+        if (ageMs >= TTL_MS || rounds >= MAX_ROUNDS || handoffs >= MAX_HANDOFFS || isFull())
+            return -1;
+        bool evicted;
+        const int slot = add(dest, packetId, nowMs, State::Waiting, &evicted);
+        Entry &e = entries[slot];
+        e.rounds = rounds;
+        e.handoffs = handoffs;
+        e.refused = refused;
+        e.storedMs = nowMs - ageMs;
+        return slot;
+    }
+
+    // Counts time the message was held while we were switched off. expire() then drops it if that was too long.
+    void addAge(int slot, uint32_t ms, uint32_t nowMs)
+    {
+        Entry &e = entries[slot];
+        const uint32_t age = nowMs - e.storedMs;
+        e.storedMs = nowMs - (age >= TTL_MS || ms >= TTL_MS - age ? TTL_MS : age + ms);
+    }
+
+    // Occupied slots, oldest message first. Returns how many.
+    int listByAge(int out[CAPACITY]) const
+    {
+        int n = 0;
+        for (int i = 0; i < CAPACITY; i++) {
+            if (entries[i].state == State::Free)
+                continue;
+            int pos = n++;
+            for (; pos > 0 && isOlder(entries[i], entries[out[pos - 1]]); pos--)
+                out[pos] = out[pos - 1];
+            out[pos] = i;
+        }
+        return n;
+    }
+
     // Whether `packetId` is a message we hold, under its original or its latest id.
     bool owns(uint32_t packetId) const
     {
@@ -303,6 +341,14 @@ class OutboxCore
     }
 
   private:
+    bool isFull() const
+    {
+        for (const auto &e : entries)
+            if (e.state == State::Free)
+                return false;
+        return true;
+    }
+
     static void forgetHeard(Entry &e) { e.heard = e.heardNear = e.talking = false; }
 
     // An error from the destination is a sign of life in itself.

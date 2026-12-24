@@ -158,6 +158,18 @@ bool fanoutWants(PhoneAPI *client, const meshtastic_MeshPacket &p)
     return i < 0 || usesMeshBoost[i]; // unregistered (registry full): old behavior, take everything
 }
 
+bool fanoutLeavesToApp(PhoneAPI *client)
+{
+    concurrency::LockGuard g(fanoutLock());
+    const int self = indexOf(client);
+    if (self < 0 || !usesMeshBoost[self])
+        return false;
+    for (int i = 0; i < MAX_CLIENTS; i++)
+        if (clients[i] && !usesMeshBoost[i] && clients[i]->isSendingPackets())
+            return true;
+    return false;
+}
+
 void fanoutSharePacket(PhoneAPI *source, const meshtastic_MeshPacket &p)
 {
     const void *targets[MAX_CLIENTS];

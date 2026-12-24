@@ -20,9 +20,14 @@
 // dropped it silently; and an outbox that evicts a message whose redelivery is on the air.
 #include "TestUtil.h"
 #include "meshboost/OutboxCore.h"
+#include "meshboost/OutboxFile.h"
+#include <cstring>
 #include <unity.h>
+#include <vector>
 
 using meshboost::OutboxCore;
+using meshboost::OutboxRecord;
+namespace outboxfile = meshboost::outboxfile;
 
 static constexpr uint32_t kDest = 0x1234abcd;
 static constexpr uint32_t kOther = 0x0badf00d;
@@ -311,6 +316,67 @@ void test_retired_message_finishes_its_attempt_and_goes_no_further(void)
     TEST_ASSERT_EQUAL_INT(slot, ob.expire(OutboxCore::CONFIRM_WAIT_MS));
 }
 
+// Time held before the restart, and time switched off, both count toward the 24 hours.
+void test_restored_message_keeps_its_rounds_order_and_age(void)
+{
+    OutboxCore ob;
+    const uint32_t now = 5000;
+    TEST_ASSERT_EQUAL_INT(-1, ob.restore(kDest, 1, 0, 0, false, OutboxCore::TTL_MS, now));
+    TEST_ASSERT_EQUAL_INT(-1, ob.restore(kDest, 1, OutboxCore::MAX_ROUNDS, 0, false, 0, now));
+    const int first = ob.restore(kDest, kOrigId, 1, 0, true, 60 * kMin, now);
+    const int second = ob.restore(kDest, kOrigId + 1, 0, 0, false, kMin, now);
+    hear(ob, kDest, now);
+    TEST_ASSERT_EQUAL_INT(-1, ob.nextDue(now + OutboxCore::HOLD_MS));
+    TEST_ASSERT_EQUAL_INT(first, ob.nextDue(now + OutboxCore::holdMs(1)));
+    TEST_ASSERT_FALSE(ob.reuseOriginalId(first));
+    int order[OutboxCore::CAPACITY];
+    TEST_ASSERT_EQUAL_INT(2, ob.listByAge(order));
+    TEST_ASSERT_EQUAL_INT(first, order[0]);
+    TEST_ASSERT_EQUAL_INT(second, order[1]);
+
+    TEST_ASSERT_EQUAL_INT(-1, ob.expire(now + OutboxCore::TTL_MS - 60 * kMin - 1));
+    ob.addAge(second, OutboxCore::TTL_MS - 2 * kMin, now);
+    TEST_ASSERT_EQUAL_INT(-1, ob.expire(now + kMin - 1));
+    TEST_ASSERT_EQUAL_INT(second, ob.expire(now + kMin));
+    ob.addAge(first, UINT32_MAX, now);
+    TEST_ASSERT_EQUAL_INT(first, ob.expire(now));
+}
+
+void test_outbox_file_round_trips_and_rejects_damage(void)
+{
+    OutboxRecord in[2] = {};
+    in[0].dest = kDest;
+    in[0].id = kOrigId;
+    in[0].portnum = 1;
+    in[0].textLen = 5;
+    memcpy(in[0].text, "hello", 5);
+    in[1].dest = kOther;
+    in[1].rounds = 3;
+    in[1].textLen = OutboxRecord::MAX_TEXT;
+    memset(in[1].text, 0xA5, sizeof(in[1].text));
+
+    std::vector<uint8_t> file(outboxfile::maxSize(2));
+    const size_t len = outboxfile::encode(in, 2, file.data(), file.size());
+    TEST_ASSERT_TRUE(len > 0 && len < file.size());
+    TEST_ASSERT_EQUAL_UINT32(0, outboxfile::encode(in, 2, file.data(), len - 1));
+    file.resize(len); // so that ASan sees any read past the end
+
+    OutboxRecord out[2];
+    TEST_ASSERT_EQUAL_INT(2, outboxfile::decode(file.data(), len, out, 2));
+    TEST_ASSERT_EQUAL_INT(0, memcmp(in, out, sizeof(in)));
+    TEST_ASSERT_EQUAL_INT(-1, outboxfile::decode(file.data(), len, out, 1));
+    for (size_t cut = 0; cut < len; cut++) {
+        const std::vector<uint8_t> part(file.begin(), file.begin() + cut);
+        TEST_ASSERT_EQUAL_INT(-1, outboxfile::decode(part.data(), cut, out, 2));
+    }
+    for (size_t i = 0; i < len; i++) {
+        file[i] ^= 0x10;
+        TEST_ASSERT_EQUAL_INT(-1, outboxfile::decode(file.data(), len, out, 2));
+        file[i] ^= 0x10;
+    }
+    TEST_ASSERT_EQUAL_INT(2, outboxfile::decode(file.data(), len, out, 2));
+}
+
 // A message a relay already has is the least loss.
 void test_full_outbox_evicts_a_relayed_message_first(void)
 {
@@ -423,6 +489,8 @@ void setup()
     RUN_TEST(test_redelivery_the_router_dropped_silently_is_retried);
     RUN_TEST(test_find_other_skips_the_redelivery_itself);
     RUN_TEST(test_retired_message_finishes_its_attempt_and_goes_no_further);
+    RUN_TEST(test_restored_message_keeps_its_rounds_order_and_age);
+    RUN_TEST(test_outbox_file_round_trips_and_rejects_damage);
     RUN_TEST(test_full_outbox_evicts_a_relayed_message_first);
     RUN_TEST(test_failure_of_an_unknown_packet_is_not_ours);
     RUN_TEST(test_failed_redelivery_waits_for_the_next_hearing);

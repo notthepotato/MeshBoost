@@ -81,6 +81,7 @@ class MeshBoost : private concurrency::OSThread
     void setHopStretchEnabled(bool on);
 
     void loadSettings();
+    void loadOutbox();
 
   protected:
     int32_t runOnce() override;
@@ -93,6 +94,10 @@ class MeshBoost : private concurrency::OSThread
     void freePacket(int slot);
     void keepPacket(int slot, const meshtastic_MeshPacket *p, bool evicted);
     void dropResent(const meshtastic_MeshPacket *p);
+    bool isWorthSaving(int slot) const;
+    uint32_t outboxSignature() const;
+    void saveOutbox(uint32_t now);
+    void ageRestored(uint32_t now);
 
     Settings settings;
     BatterySaverPolicy saver;
@@ -102,6 +107,11 @@ class MeshBoost : private concurrency::OSThread
 
     OutboxCore outbox;
     meshtastic_MeshPacket *packets[OutboxCore::CAPACITY] = {};
+    uint32_t savedSignature = 0; // of the outbox as it is in flash
+    uint32_t lastSaveMs = 0;
+    uint32_t restoredIds[OutboxCore::CAPACITY] = {}; // read from flash, off time not counted yet
+    uint32_t restoredTimes[OutboxCore::CAPACITY] = {};
+    bool restoredPending = false;
 
     bool heardAny = false;
     float lastSnr = 0;

@@ -134,7 +134,7 @@ On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboo
 
 ## Good to know
 
-- The outbox lives in RAM, so held messages are lost on reboot.
+- Held messages survive a restart (`/prefs/meshboost_outbox`). Their text is stored unencrypted in flash, like the message history the firmware already keeps. Time spent switched off counts toward the 24 hours once the node knows the time.
 - If you resend a held DM by hand, the outbox drops its own copy, so the other person doesn't get it twice from that.
 - If a message arrives but every ACK for it is lost on the way back, the other person can see it more than once.
 - A redelivery uses a new packet ID, because relays drop repeats of an ID they've already seen. The exception is the first redelivery to a node that hears you directly: it repeats the original ID, so a node that already has the message just confirms it again. The ID swap is why the delivery ACK is translated back to the original.
@@ -145,6 +145,7 @@ On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboo
 | Path | What |
 | --- | --- |
 | `src/meshboost/OutboxCore.h` | DM outbox state machine (pure, unit-tested) |
+| `src/meshboost/OutboxFile.h` | Held messages in flash: format and checksum (pure, unit-tested) |
 | `src/meshboost/ClientLine.h` | Connected-apps line (pure, unit-tested) |
 | `src/meshboost/BatterySaverPolicy.h` | Battery saver levels and runtime estimator (pure, unit-tested) |
 | `src/meshboost/LinkMargin.h` | Decode floors, link margin and grades (pure, unit-tested) |

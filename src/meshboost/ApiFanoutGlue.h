@@ -29,6 +29,10 @@ void fanoutNoteSent(PhoneAPI *client, const meshtastic_MeshPacket &p);
 // cyberdeck would miss everything typed on the phone; clients that use the MeshBoost channel get a copy.
 void fanoutShareSentText(PhoneAPI *client, const meshtastic_MeshPacket &p);
 
+// Whether `client` should leave app-only messages (the MQTT proxy, notifications) to another one: they go to a single
+// client, and the cyberdeck can neither reach the MQTT server for us nor show them.
+bool fanoutLeavesToApp(PhoneAPI *client);
+
 // Whether `client` should be handed `p` at all.
 bool fanoutWants(PhoneAPI *client, const meshtastic_MeshPacket &p);
 

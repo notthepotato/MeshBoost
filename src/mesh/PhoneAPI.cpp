@@ -1833,9 +1833,14 @@ bool PhoneAPI::available()
         if (!queueStatusPacketForPhone)
             queueStatusPacketForPhone = service->getQueueStatusForPhone();
 #endif
-        if (!mqttClientProxyMessageForPhone)
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+        const bool leaveToApp = meshboost::fanoutLeavesToApp(this);
+#else
+        const bool leaveToApp = false;
+#endif
+        if (!mqttClientProxyMessageForPhone && !leaveToApp)
             mqttClientProxyMessageForPhone = service->getMqttClientProxyMessageForPhone();
-        if (!clientNotification)
+        if (!clientNotification && !leaveToApp)
             clientNotification = service->getClientNotificationForPhone();
         bool hasPacket = !!queueStatusPacketForPhone || !!mqttClientProxyMessageForPhone || !!clientNotification;
 #ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL

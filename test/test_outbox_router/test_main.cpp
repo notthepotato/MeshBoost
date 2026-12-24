@@ -394,6 +394,32 @@ void test_dm_refused_for_a_missing_key_goes_out_again_under_a_new_id(void)
     TEST_ASSERT_NOT_EQUAL(id, radio->sentPackets[1].id);
 }
 
+void test_held_dm_survives_a_restart(void)
+{
+    const PacketId id = sendDm("hello");
+    runUntilGivenUp();
+    run(30 * kSec);
+
+    MeshBoostShim *restarted = new MeshBoostShim();
+    restarted->loadOutbox();
+    TEST_ASSERT_EQUAL_UINT8(1, restarted->outboxWaiting());
+    MeshBoostShim *old = boost;
+    meshboost::meshBoost = boost = restarted;
+    radio->reset();
+    hearRemote(0);
+    run(2 * kMin);
+    TEST_ASSERT_FALSE(radio->sentPackets.empty());
+    TEST_ASSERT_EQUAL_HEX32(id, radio->sentPackets[0].id);
+    remoteAnswers(id, meshtastic_Routing_Error_NONE, 0);
+    run(30 * kSec);
+
+    MeshBoostShim empty;
+    empty.loadOutbox();
+    TEST_ASSERT_EQUAL_UINT8(0, empty.outboxWaiting());
+    old->clearOutbox();
+    delete old;
+}
+
 void test_dm_refused_for_good_is_not_held(void)
 {
     const PacketId id = sendDm("hello");
@@ -425,6 +451,7 @@ void setup()
     RUN_TEST(test_late_ack_stops_the_held_copy);
     RUN_TEST(test_dm_sent_again_by_hand_replaces_the_held_one);
     RUN_TEST(test_dm_refused_for_a_missing_key_goes_out_again_under_a_new_id);
+    RUN_TEST(test_held_dm_survives_a_restart);
     RUN_TEST(test_dm_refused_for_good_is_not_held);
 
     int result = UNITY_END();

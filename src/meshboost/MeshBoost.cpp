@@ -9,13 +9,18 @@
 #include "PowerStatus.h"
 #include "Router.h"
 #include "SPILock.h"
+#include "SafeFile.h"
 #include "UptimeClock.h"
 #include "airtime.h"
+#include "gps/RTC.h"
 #include "meshUtils.h"
 #include "meshboost/HopPolicy.h"
 #include "meshboost/MeshBoostModule.h"
+#include "meshboost/OutboxFile.h"
 #include "modules/RoutingModule.h"
+#include <algorithm>
 #include <new>
+#include <vector>
 
 namespace meshboost
 {
@@ -27,6 +32,8 @@ namespace
 constexpr const char *SETTINGS_FILE = "/prefs/meshboost";
 constexpr uint32_t SETTINGS_MAGIC = 0x5453424D; // "MBST" little-endian
 constexpr uint8_t SETTINGS_VERSION = 1;
+constexpr const char *OUTBOX_FILE = "/prefs/meshboost_outbox";
+constexpr uint32_t OUTBOX_SAVE_SPACING_MS = 10UL * 1000UL;
 constexpr uint32_t POWER_UPDATE_MS = 30UL * 1000UL;
 constexpr int32_t IDLE_INTERVAL_MS = 30 * 1000;
 constexpr int32_t BUSY_INTERVAL_MS = 5 * 1000;
@@ -60,6 +67,23 @@ bool isLoRa(const meshtastic_MeshPacket *p)
            p->transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_LORA_ALT2 ||
            p->transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_LORA_ALT3;
 }
+
+#ifdef FSCom
+// Replaces the file in one step, so a power cut leaves the old or the new one.
+bool writePrefs(const char *path, const uint8_t *data, size_t len)
+{
+    {
+        concurrency::LockGuard g(spiLock);
+        FSCom.mkdir("/prefs");
+    }
+    SafeFile file(path, true); // takes spiLock itself, here and in close()
+    {
+        concurrency::LockGuard g(spiLock);
+        file.write(data, len);
+    }
+    return file.close();
+}
+#endif
 } // namespace
 
 MeshBoost::MeshBoost() : concurrency::OSThread("MeshBoost") {}
@@ -248,6 +272,7 @@ void MeshBoost::clearOutbox()
     outbox.clear();
     for (int i = 0; i < OutboxCore::CAPACITY; i++)
         freePacket(i);
+    saveOutbox(Time::getMillis());
     LOG_INFO("MeshBoost: outbox cleared");
 }
 
@@ -322,6 +347,10 @@ int32_t MeshBoost::runOnce()
         updatePower(now);
     }
 
+    ageRestored(now);
+    if (outboxSignature() != savedSignature && now - lastSaveMs >= OUTBOX_SAVE_SPACING_MS)
+        saveOutbox(now);
+
     const int ackSlot = outbox.nextPhoneAck();
     if (ackSlot >= 0) {
         sendPhoneAck(ackSlot);
@@ -386,21 +415,153 @@ void MeshBoost::loadSettings()
 void MeshBoost::saveSettings()
 {
 #ifdef FSCom
-    concurrency::LockGuard g(spiLock);
-    FSCom.mkdir("/prefs");
-    if (FSCom.exists(SETTINGS_FILE))
-        FSCom.remove(SETTINGS_FILE);
-    auto file = FSCom.open(SETTINGS_FILE, FILE_O_WRITE);
-    if (!file) {
-        LOG_WARN("MeshBoost: failed to open %s for writing", SETTINGS_FILE);
+    const SettingsFile data{SETTINGS_MAGIC, SETTINGS_VERSION, settings.saverEnabled, settings.outboxEnabled,
+                            settings.hopStretchEnabled};
+    if (!writePrefs(SETTINGS_FILE, reinterpret_cast<const uint8_t *>(&data), sizeof(data)))
+        LOG_WARN("MeshBoost: failed to write %s", SETTINGS_FILE);
+#endif
+}
+
+// A DM a relay has only just taken on is usually confirmed within seconds: not worth a flash write.
+bool MeshBoost::isWorthSaving(int slot) const
+{
+    const OutboxCore::Entry &e = outbox.at(slot);
+    return packets[slot] && e.state != OutboxCore::State::Free && e.phoneAck != OutboxCore::PhoneAck::Delivered &&
+           e.rounds < OutboxCore::MAX_ROUNDS && (e.state != OutboxCore::State::HandedOff || e.rounds > 0);
+}
+
+uint32_t MeshBoost::outboxSignature() const
+{
+    uint32_t sig = 0;
+    for (int i = 0; i < OutboxCore::CAPACITY; i++) {
+        if (!isWorthSaving(i))
+            continue;
+        const OutboxCore::Entry &e = outbox.at(i);
+        const uint32_t parts[] = {e.origId, e.dest, e.rounds, e.handoffs, e.refused};
+        sig += outboxfile::checksum(reinterpret_cast<const uint8_t *>(parts), sizeof(parts));
+    }
+    return sig;
+}
+
+void MeshBoost::saveOutbox(uint32_t now)
+{
+    lastSaveMs = now;
+    savedSignature = outboxSignature(); // also after a failure: try again at the next change, not every few seconds
+#if defined(FSCom) && !defined(MESHTASTIC_ENCRYPTED_STORAGE)
+    int order[OutboxCore::CAPACITY];
+    const int held = outbox.listByAge(order);
+    std::vector<OutboxRecord> records;
+    for (int i = 0; i < held; i++) {
+        const int slot = order[i];
+        if (!isWorthSaving(slot))
+            continue;
+        const OutboxCore::Entry &e = outbox.at(slot);
+        const meshtastic_MeshPacket &p = *packets[slot];
+        OutboxRecord r{};
+        r.dest = e.dest;
+        r.id = e.origId;
+        r.ageSecs = (now - e.storedMs) / 1000;
+        r.savedTime = getValidTime(RTCQualityFromNet);
+        r.replyId = p.decoded.reply_id;
+        r.emoji = p.decoded.emoji;
+        r.portnum = p.decoded.portnum;
+        r.channel = p.channel;
+        r.hopLimit = p.hop_limit;
+        r.pki = p.pki_encrypted;
+        r.rounds = e.rounds;
+        r.handoffs = e.handoffs;
+        r.refused = e.refused;
+        r.textLen = std::min<size_t>(p.decoded.payload.size, OutboxRecord::MAX_TEXT);
+        memcpy(r.text, p.decoded.payload.bytes, r.textLen);
+        records.push_back(r);
+    }
+    if (records.empty()) {
+        concurrency::LockGuard g(spiLock);
+        if (FSCom.exists(OUTBOX_FILE))
+            FSCom.remove(OUTBOX_FILE);
         return;
     }
-    SettingsFile data{SETTINGS_MAGIC, SETTINGS_VERSION, settings.saverEnabled, settings.outboxEnabled,
-                      settings.hopStretchEnabled};
-    file.write((uint8_t *)&data, sizeof(data));
-    file.flush();
-    file.close();
+    std::vector<uint8_t> data(outboxfile::maxSize(records.size()));
+    const size_t len = outboxfile::encode(records.data(), records.size(), data.data(), data.size());
+    if (!len || !writePrefs(OUTBOX_FILE, data.data(), len))
+        LOG_WARN("MeshBoost: failed to write %s", OUTBOX_FILE);
 #endif
+}
+
+void MeshBoost::loadOutbox()
+{
+#if defined(FSCom) && !defined(MESHTASTIC_ENCRYPTED_STORAGE)
+    std::vector<uint8_t> data(outboxfile::maxSize(OutboxCore::CAPACITY));
+    size_t len = 0;
+    {
+        concurrency::LockGuard g(spiLock);
+        if (!FSCom.exists(OUTBOX_FILE))
+            return;
+        auto file = FSCom.open(OUTBOX_FILE, FILE_O_READ);
+        if (!file)
+            return;
+        len = file.read(data.data(), data.size());
+        file.close();
+    }
+    std::vector<OutboxRecord> records(OutboxCore::CAPACITY);
+    const int count = outboxfile::decode(data.data(), std::min(len, data.size()), records.data(), records.size());
+    if (count < 0) {
+        LOG_WARN("MeshBoost: held DMs in flash are damaged, ignoring them");
+        return;
+    }
+    const uint32_t now = Time::getMillis();
+    for (int i = 0; i < count; i++) {
+        const OutboxRecord &r = records[i];
+        const uint32_t ageMs = std::min<uint32_t>(r.ageSecs, OutboxCore::TTL_MS / 1000) * 1000;
+        const int slot = outbox.restore(r.dest, r.id, r.rounds, r.handoffs, r.refused, ageMs, now);
+        if (slot < 0)
+            continue;
+        auto *p = new (std::nothrow) meshtastic_MeshPacket(meshtastic_MeshPacket_init_zero);
+        if (!p) {
+            outbox.release(slot);
+            continue;
+        }
+        p->from = nodeDB->getNodeNum();
+        p->to = r.dest;
+        p->id = r.id;
+        p->channel = r.channel;
+        p->hop_limit = r.hopLimit;
+        p->want_ack = true;
+        p->pki_encrypted = r.pki;
+        p->which_payload_variant = meshtastic_MeshPacket_decoded_tag;
+        p->decoded.portnum = static_cast<meshtastic_PortNum>(r.portnum);
+        p->decoded.reply_id = r.replyId;
+        p->decoded.emoji = r.emoji;
+        p->decoded.payload.size = r.textLen;
+        memcpy(p->decoded.payload.bytes, r.text, r.textLen);
+        freePacket(slot);
+        packets[slot] = p;
+        restoredIds[slot] = r.id;
+        restoredTimes[slot] = r.savedTime;
+        restoredPending |= r.savedTime != 0;
+    }
+    savedSignature = outboxSignature();
+    LOG_INFO("MeshBoost: %u held DMs restored from flash", outbox.waiting());
+#endif
+}
+
+// How long we were switched off is only known once the clock is set, by GPS, an app or the mesh.
+void MeshBoost::ageRestored(uint32_t now)
+{
+    if (!restoredPending)
+        return;
+    const uint32_t time = getValidTime(RTCQualityFromNet);
+    if (!time)
+        return;
+    restoredPending = false;
+    const uint32_t upSecs = now / 1000;
+    for (int i = 0; i < OutboxCore::CAPACITY; i++) {
+        const uint32_t since = restoredTimes[i] + upSecs;
+        if (!restoredTimes[i] || outbox.at(i).state == OutboxCore::State::Free || outbox.at(i).origId != restoredIds[i] ||
+            time <= since)
+            continue;
+        outbox.addAge(i, std::min<uint32_t>(time - since, OutboxCore::TTL_MS / 1000) * 1000, now);
+    }
 }
 
 void meshBoostInit()
@@ -409,6 +570,7 @@ void meshBoostInit()
         return;
     meshBoost = new MeshBoost();
     meshBoost->loadSettings();
+    meshBoost->loadOutbox();
     meshBoostModule = new MeshBoostModule();
     LOG_INFO("MeshBoost %s: saver=%d outbox=%d hopstretch=%d", MESHBOOST_VERSION, meshBoost->getSettings().saverEnabled,
              meshBoost->getSettings().outboxEnabled, meshBoost->getSettings().hopStretchEnabled);
