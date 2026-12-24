@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install MeshBoost</title>
+<script type="module" src="esp-web-tools/install-button.js"></script>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f5; --card: #fff; --text: #1d2420; --soft: #57625b; --line: #d5dbd6; --accent: #1f6f4a; --on: #fff; --warn: #a3310f; --warn-bg: #fdeee8; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #131714; --card: #1c221e; --text: #e8ede9; --soft: #a3aea7; --line: #353e38; --accent: #6fd0a0; --on: #10241a; --warn: #ffb59c; --warn-bg: #3a2018; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  h1 { margin: 0 0 .25rem; font-size: 2rem; line-height: 1.2; }
+  h2 { margin: 0 0 .5rem; font-size: 1.25rem; }
+  p { margin: 0 0 .9rem; }
+  .soft { color: var(--soft); }
+  section { margin-top: 1.25rem; padding: 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  .warn { padding: .75rem 1rem; background: var(--warn-bg); color: var(--warn); border-radius: 8px; }
+  label { display: flex; gap: .6rem; align-items: baseline; margin: 0 0 1rem; }
+  button { padding: .7rem 1.2rem; border: 0; border-radius: 8px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  ol, ul { margin: 0; padding-left: 1.25rem; }
+  li { margin-bottom: .4rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Install MeshBoost</h1>
+  <p class="soft">Version VERSION, for the LILYGO T-Beam Supreme and T-Beam v1.x. Use Chrome or Edge on a computer, and a USB cable that carries data.</p>
+
+  <p class="warn" id="unsupported" hidden>This browser can't reach USB devices. Open this page in Chrome or Edge on a computer.</p>
+
+  <section>
+    <h2>First install</h2>
+    <p>Choose this the first time you put MeshBoost on the board, or if the node shows static or keeps restarting.</p>
+    <p class="warn"><strong>This erases everything on the board:</strong> your settings, channels, messages and encryption keys. The node will look like a new one to your friends. To keep your channels, save their link from the Meshtastic app first.</p>
+    <label><input type="checkbox" id="sure"> <span>It is a T-Beam, and everything on it can be erased.</span></label>
+    <esp-web-install-button manifest="install.json">
+      <button slot="activate" id="install" disabled>Erase and install</button>
+      <span slot="unsupported"></span>
+      <span slot="not-allowed">This page has to be opened over https.</span>
+    </esp-web-install-button>
+  </section>
+
+  <section>
+    <h2>Update</h2>
+    <p>Choose this if the board already runs MeshBoost. It keeps your settings, as long as you leave <strong>Erase device</strong> unticked when it asks.</p>
+    <label><input type="checkbox" id="has"> <span>It is a T-Beam that already runs MeshBoost.</span></label>
+    <esp-web-install-button manifest="update.json">
+      <button slot="activate" id="update" disabled>Update</button>
+      <span slot="unsupported"></span>
+      <span slot="not-allowed">This page has to be opened over https.</span>
+    </esp-web-install-button>
+  </section>
+
+  <section>
+    <h2>Afterwards</h2>
+    <ol>
+      <li>Press <strong>RST</strong> on the board if the screen stays dark.</li>
+      <li>After a first install, connect with the Meshtastic app and set your region. The node can't send until you do.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>If it doesn't connect</h2>
+    <ul>
+      <li>Close anything else that uses the port: PlatformIO's monitor, the cyberdeck, another tab.</li>
+      <li>Hold <strong>BOOT</strong>, press and release <strong>RST</strong>, let go of <strong>BOOT</strong>, and try again.</li>
+      <li>No port in the list usually means a charge-only cable. A T-Beam v1.x may also need the CP210x or CH9102 driver.</li>
+    </ul>
+  </section>
+
+  <p class="soft" style="margin-top:1.5rem">The right version for your board is picked from its chip. Other boards have the same chips and won't work with it. <a href="https://github.com/notthepotato/MeshBoost">Source and manual</a></p>
+</main>
+<script>
+  document.getElementById("unsupported").hidden = "serial" in navigator;
+  for (const [box, button] of [["sure", "install"], ["has", "update"]]) {
+    const b = document.getElementById(box), t = document.getElementById(button);
+    const sync = () => { t.disabled = !b.checked; };
+    b.addEventListener("change", sync);
+    sync(); // browsers restore ticked boxes on reload
+  }
+</script>
+</body>
+</html>

@@ -177,3 +177,47 @@ jobs:
           gh release create firmware-latest out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "MeshBoost latest build (${GITHUB_SHA::7})" \
             --notes "Automatic build of master at ${GITHUB_SHA::7}. meshboost-<board>-update.bin keeps your settings (flash at 0x10000); meshboost-<board>-factory.bin is a full install (flash at 0x0, erases settings)."
+
+  # The page that installs MeshBoost from a browser. Only once GitHub Pages is turned on for this repository
+  # (Settings > Pages > Source: GitHub Actions).
+  install-page:
+    name: Install page
+    needs: [publish]
+    if: github.repository_owner != 'meshtastic' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Is GitHub Pages on?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" --silent; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Pages is off, so the install page is not published"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.pages.outputs.on
+        with:
+          persist-credentials: false
+
+      - name: Put the page together
+        if: steps.pages.outputs.on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download firmware-latest -R "$GITHUB_REPOSITORY" -p 'meshboost-*.bin' -D images
+          web-flasher/build.sh images site
+
+      - uses: actions/upload-pages-artifact@v4
+        if: steps.pages.outputs.on
+        with:
+          path: site
+
+      - uses: actions/deploy-pages@v4
+        if: steps.pages.outputs.on
