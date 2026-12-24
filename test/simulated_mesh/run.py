@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Runs whole MeshBoost nodes (the Linux build with its simulated radio) and messages between them as an app would.
+
+Usage: test/simulated_mesh/run.py <path to meshtasticd>      (needs: pip install meshtastic)
+
+Each node has one app connected over TCP. The simulated radio hands every transmission to that app as a
+SIMULATOR_APP packet; Air carries it to the other nodes, so a test can put nodes out of range of each other.
+"""
+
+import json
+import os
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+
+from meshtastic.protobuf import admin_pb2, config_pb2, mesh_pb2, portnums_pb2
+from meshtastic.tcp_interface import TCPInterface
+
+BROADCAST = 0xFFFFFFFF
+MESHBOOST_PORT = 300
+TEXT = portnums_pb2.PortNum.TEXT_MESSAGE_APP
+ROUTING = portnums_pb2.PortNum.ROUTING_APP
+SIMULATOR = portnums_pb2.PortNum.SIMULATOR_APP
+
+
+def wait_for(what, check, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise AssertionError(f"timed out after {timeout} s waiting for {what}")
+
+
+class Air:
+    """Carries transmissions between the nodes that are in range of each other."""
+
+    def __init__(self):
+        self.nodes = []
+        self.cut = set()
+
+    def link(self, a, b, up):
+        pair = frozenset((a.name, b.name))
+        self.cut.discard(pair) if up else self.cut.add(pair)
+
+    def carry(self, sender, packet):
+        for node in list(self.nodes):
+            if node is sender or frozenset((sender.name, node.name)) in self.cut:
+                continue
+            copy = mesh_pb2.MeshPacket()
+            copy.CopyFrom(packet)
+            copy.rx_snr = 6.0
+            copy.rx_rssi = -80
+            copy.ClearField("rx_time")
+            node.send(copy)
+
+
+class Node:
+    def __init__(self, binary, air, name, port, home):
+        self.binary, self.air, self.name, self.port, self.home = binary, air, name, port, home
+        self.packets = []  # what the app received, without the simulated radio's own traffic
+        self.num = 0
+        self.process = self.sock = None
+        self.log = open(os.path.join(home, "node.log"), "ab")
+        air.nodes.append(self)
+
+    def start(self):
+        self.process = subprocess.Popen(
+            [self.binary, "-s", "-p", str(self.port), "-h", f"02:00:00:00:{self.port >> 8:02x}:{self.port & 255:02x}"],
+            env={**os.environ, "HOME": self.home},
+            cwd=self.home,
+            stdout=self.log,
+            stderr=subprocess.STDOUT,
+        )
+        self.connect()
+
+    def stop(self):
+        self.disconnect()
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+    def connect(self):
+        def attempt():
+            assert self.process.poll() is None, f"{self.name} exited with {self.process.returncode}"
+            try:
+                return socket.create_connection(("127.0.0.1", self.port), timeout=2)
+            except OSError:
+                return None
+
+        self.sock = wait_for(f"{self.name} to accept an app", attempt, 60)
+        self.sock.settimeout(None)
+        self.configured = threading.Event()
+        threading.Thread(target=self._read, args=(self.sock,), daemon=True).start()
+        self._write(mesh_pb2.ToRadio(want_config_id=42))
+        if not self.configured.wait(60):
+            raise AssertionError(f"{self.name} never finished its config download")
+
+    def disconnect(self):
+        if self.sock:
+            sock, self.sock = self.sock, None
+            sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+
+    def _write(self, to_radio):
+        data = to_radio.SerializeToString()
+        sock = self.sock
+        if sock:
+            try:
+                sock.sendall(b"\x94\xc3" + struct.pack(">H", len(data)) + data)
+            except OSError:
+                pass
+
+    def _read(self, sock):
+        stream = sock.makefile("rb")
+        try:
+            while True:
+                header = stream.read(4)
+                if len(header) < 4:
+                    return
+                assert header[:2] == b"\x94\xc3", f"{self.name}: broken framing {header!r}"
+                self._handle(mesh_pb2.FromRadio.FromString(stream.read(struct.unpack(">H", header[2:])[0])))
+        except (OSError, ValueError):
+            return
+
+    def _handle(self, msg):
+        if msg.HasField("my_info"):
+            self.num = msg.my_info.my_node_num
+        elif msg.config_complete_id == 42:
+            self.configured.set()
+        elif msg.HasField("packet"):
+            if msg.packet.decoded.portnum == SIMULATOR:
+                self.air.carry(self, msg.packet)
+            else:
+                self.packets.append(msg.packet)
+
+    def send(self, packet):
+        self._write(mesh_pb2.ToRadio(packet=packet))
+
+    def send_data(self, to, portnum, payload, **fields):
+        packet = mesh_pb2.MeshPacket(to=to, id=int.from_bytes(os.urandom(4), "little") | 1, hop_limit=3, **fields)
+        packet.decoded.portnum = portnum
+        packet.decoded.payload = payload
+        self.send(packet)
+        return packet.id
+
+    def admin(self, message):
+        self.send_data(self.num, portnums_pb2.PortNum.ADMIN_APP, message.SerializeToString())
+
+    def say(self, to, text):
+        return self.send_data(to, TEXT, text.encode(), want_ack=to != BROADCAST)
+
+    def texts(self):
+        return [p.decoded.payload.decode() for p in self.packets if p.decoded.portnum == TEXT]
+
+    def receipts(self, packet_id):
+        """(who it came from, routing error) of each ACK or NAK for a message this app sent"""
+        found = []
+        for p in self.packets:
+            if p.decoded.portnum == ROUTING and p.decoded.request_id == packet_id:
+                found.append((getattr(p, "from"), mesh_pb2.Routing.FromString(p.decoded.payload).error_reason))
+        return found
+
+    def meshboost(self, command):
+        request = self.send_data(self.num, MESHBOOST_PORT, command.encode())
+        reply = wait_for(
+            f"a reply to '{command}'",
+            lambda: next((p for p in self.packets if p.decoded.portnum == MESHBOOST_PORT and p.decoded.request_id == request), None),
+            10,
+        )
+        return json.loads(reply.decoded.payload)
+
+    def set_region(self):
+        lora = config_pb2.Config.LoRaConfig(
+            use_preset=True,
+            modem_preset=config_pb2.Config.LoRaConfig.ModemPreset.SHORT_FAST,
+            region=config_pb2.Config.LoRaConfig.RegionCode.US,
+            hop_limit=3,
+            tx_enabled=True,
+        )
+        self.admin(admin_pb2.AdminMessage(set_config=config_pb2.Config(lora=lora)))
+        time.sleep(3)
+        self.stop()
+        self.start()  # its node number follows from the key it has just made
+
+
+def delivered(node, packet_id, dest):
+    return lambda: (dest.num, mesh_pb2.Routing.Error.NONE) in node.receipts(packet_id)
+
+
+def failed(node, packet_id):
+    return lambda: any(error != mesh_pb2.Routing.Error.NONE for _, error in node.receipts(packet_id))
+
+
+def test_official_client_connects(a, b, air):
+    a.disconnect()
+    client = TCPInterface("127.0.0.1", portNumber=a.port, timeout=60)
+    try:
+        assert client.myInfo.my_node_num == a.num
+        assert client.localNode.localConfig.lora.region == config_pb2.Config.LoRaConfig.RegionCode.US
+    finally:
+        client.close()
+        a.connect()
+
+
+def test_status_channel_answers(a, b, air):
+    status = a.meshboost("status")
+    assert status["ok"] == 1 and status["ob"] == [1, 0], status
+    assert a.meshboost("nonsense")["ok"] == 0
+
+
+def test_message_is_delivered(a, b, air):
+    sent = a.say(b.num, "hello there")
+    wait_for("the message", lambda: "hello there" in b.texts(), 30)
+    wait_for("its receipt", delivered(a, sent, b), 30)
+
+
+def test_held_message_arrives_when_the_node_is_back(a, b, air):
+    air.link(a, b, False)
+    sent = a.say(b.num, "are you around?")
+    wait_for("the send to fail", failed(a, sent), 60)
+    wait_for("the outbox to hold it", lambda: a.meshboost("status")["ob"] == [1, 1], 10)
+    assert a.meshboost("outbox list")["obl"][0][0] == b.num
+    air.link(a, b, True)
+    b.say(BROADCAST, "back in range")
+    wait_for("the held message", lambda: "are you around?" in b.texts(), 120)
+    wait_for("its receipt", delivered(a, sent, b), 30)
+    wait_for("the outbox to empty", lambda: a.meshboost("status")["ob"] == [1, 0], 10)
+    time.sleep(10)
+    assert b.texts().count("are you around?") == 1, b.texts()
+
+
+def test_held_message_survives_a_restart(a, b, air):
+    air.link(a, b, False)
+    sent = a.say(b.num, "read this tomorrow")
+    wait_for("the send to fail", failed(a, sent), 60)
+    time.sleep(35)  # it is written to flash at most every 30 s
+    a.stop()
+    a.packets.clear()
+    a.start()
+    assert a.meshboost("status")["ob"] == [1, 1]
+    air.link(a, b, True)
+    b.say(BROADCAST, "back again")
+    wait_for("the held message", lambda: "read this tomorrow" in b.texts(), 120)
+    wait_for("its receipt", delivered(a, sent, b), 30)
+
+
+TESTS = [
+    test_official_client_connects,
+    test_status_channel_answers,
+    test_message_is_delivered,
+    test_held_message_arrives_when_the_node_is_back,
+    test_held_message_survives_a_restart,
+]
+
+
+def main():
+    binary = os.path.abspath(sys.argv[1])
+    wanted = sys.argv[2:]
+    air = Air()
+    root = tempfile.mkdtemp(prefix="simulated-mesh-")
+    print("node logs are under", root)
+    nodes = []
+    failures = 0
+    try:
+        for i, name in enumerate(("a", "b")):
+            home = os.path.join(root, name)
+            os.mkdir(home)
+            node = Node(binary, air, name, 4501 + i, home)
+            nodes.append(node)
+            node.start()
+            node.set_region()
+        a, b = nodes
+        # Both must know the other's key before they can send direct messages.
+        for node, other in ((a, b), (b, a)):
+            node.say(BROADCAST, f"hello from {node.name}")
+            wait_for("the greeting", lambda: f"hello from {node.name}" in other.texts(), 60)
+        time.sleep(20)
+        for test in TESTS:
+            if wanted and test.__name__ not in wanted:
+                continue
+            started = time.monotonic()
+            try:
+                test(a, b, air)
+                print(f"PASS {test.__name__} ({time.monotonic() - started:.0f} s)", flush=True)
+            except Exception:
+                failures += 1
+                print(f"FAIL {test.__name__}", flush=True)
+                traceback.print_exc()
+            finally:
+                air.link(a, b, True)
+    finally:
+        for node in nodes:
+            if node.process:
+                node.stop()
+        if failures or sys.exc_info()[0]:
+            for node in nodes:
+                print(f"--- last lines of node {node.name}")
+                with open(os.path.join(node.home, "node.log"), errors="replace") as log:
+                    print("".join(log.readlines()[-150:]))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

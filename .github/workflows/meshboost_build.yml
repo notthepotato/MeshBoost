@@ -97,12 +97,10 @@ jobs:
           path: ~/.ccache
           key: simulated-mesh-${{ github.sha }}
 
-      - name: Upload the Linux node
-        uses: actions/upload-artifact@v7
-        with:
-          name: simulated-mesh-node
-          if-no-files-found: error
-          path: .pio/build/native/meshtasticd
+      - name: Message between two nodes
+        run: |
+          pip install meshtastic
+          python test/simulated_mesh/run.py .pio/build/native/meshtasticd
 
   firmware:
     name: build-${{ matrix.env }}
