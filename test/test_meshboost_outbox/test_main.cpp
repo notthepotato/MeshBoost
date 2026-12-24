@@ -217,6 +217,46 @@ void test_a_stale_sign_of_life_does_not_count(void)
     TEST_ASSERT_EQUAL_INT(slot, ob.nextDue(OutboxCore::HEARD_FRESH_MS + 1));
 }
 
+// The destination confirmed one held message, so the link works now: the rest shouldn't wait out their holds.
+void test_the_rest_follow_quickly_once_one_is_confirmed(void)
+{
+    OutboxCore ob;
+    const int a = stashOne(ob, kDest, 0x1001, 0);
+    const int b = stashOne(ob, kDest, 0x1002, 0);
+    const int c = stashOne(ob, kDest, 0x1003, 0);
+    const int other = stashOne(ob, kOther, 0x1004, 0);
+    ob.markSent(b, 0x2000, 0); // b has a failed round behind it, so its hold is longer
+    int slot;
+    ob.onLiveFailed(0x2000, kMin, &slot);
+    hear(ob, kDest, kMin);
+    hear(ob, kOther, 10 * kMin);
+    ob.markSent(a, 0x2001, kMin);
+    const uint32_t t = kMin + 1000;
+    TEST_ASSERT_EQUAL_INT(a, ackSlot(ob, 0x2001, kDest, t));
+    ob.phoneAckSent(a);
+    TEST_ASSERT_EQUAL_INT(-1, ob.nextDue(kMin + OutboxCore::CATCH_UP_SPACING_MS - 1));
+    TEST_ASSERT_EQUAL_INT(b, ob.nextDue(kMin + OutboxCore::CATCH_UP_SPACING_MS));
+    ob.markSent(b, 0x2002, kMin + OutboxCore::CATCH_UP_SPACING_MS);
+    TEST_ASSERT_EQUAL_INT(-1, ob.nextDue(kMin + 3 * OutboxCore::CATCH_UP_SPACING_MS)); // one at a time
+    ob.onLiveFailed(0x2002, 2 * kMin, &slot);                                          // gone again: back to the usual pace
+    TEST_ASSERT_FALSE(ob.at(c).catchUp);
+    TEST_ASSERT_FALSE(ob.at(other).catchUp);
+    TEST_ASSERT_EQUAL_INT(-1, ob.nextDue(2 * kMin + OutboxCore::SPACING_MS));
+}
+
+void test_a_relayed_message_the_destination_skipped_is_taken_as_lost(void)
+{
+    OutboxCore ob;
+    bool evicted;
+    const int lost = ob.stashRelayed(kDest, 0x1001, 0, &evicted);
+    const int recent = ob.stashRelayed(kDest, 0x1002, OutboxCore::OVERTAKEN_MS, &evicted);
+    ob.stashRelayed(kDest, 0x1003, OutboxCore::OVERTAKEN_MS, &evicted);
+    const uint32_t t = OutboxCore::OVERTAKEN_MS + 1000;
+    ackSlot(ob, 0x1003, kDest, t);
+    TEST_ASSERT_TRUE(ob.at(recent).state == OutboxCore::State::HandedOff); // its ACK may still be on the way
+    TEST_ASSERT_EQUAL_INT(lost, ob.nextDue(t));
+}
+
 // Slot order is not send order once slots are reused.
 void test_messages_to_one_node_go_out_in_order_one_at_a_time(void)
 {
@@ -483,6 +523,8 @@ void setup()
     RUN_TEST(test_late_ack_stops_further_copies);
     RUN_TEST(test_hold_grows_with_each_round_unless_the_destination_talks_to_us);
     RUN_TEST(test_a_stale_sign_of_life_does_not_count);
+    RUN_TEST(test_the_rest_follow_quickly_once_one_is_confirmed);
+    RUN_TEST(test_a_relayed_message_the_destination_skipped_is_taken_as_lost);
     RUN_TEST(test_messages_to_one_node_go_out_in_order_one_at_a_time);
     RUN_TEST(test_original_id_is_repeated_only_on_a_first_direct_attempt);
     RUN_TEST(test_refusal_is_retried_or_dropped_by_reason);

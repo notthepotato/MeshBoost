@@ -291,7 +291,8 @@ def test_held_messages_arrive_in_order_when_the_node_is_back(a, b, c, air):
         wait_for("the send to end", lambda: a.receipts(packet_id), 60)
     air.join(b)
     b.say(BROADCAST, "back in range")
-    wait_for("the held messages", lambda: set(texts) <= set(b.texts()), 600)
+    wait_for("the first held message", lambda: texts[0] in b.texts(), 400)
+    wait_for("the rest to follow", lambda: set(texts) <= set(b.texts()), 45)
     for packet_id in sent:
         wait_for("its receipt", delivered(a, packet_id, b), 30)
     wait_for("the outbox to empty", outbox_holds(a, 0), 10)

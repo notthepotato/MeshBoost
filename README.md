@@ -11,7 +11,7 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 - **DM outbox.** In stock firmware, a direct message to a node that is off or out of range gives up after its retries and shows as failed. MeshBoost keeps it in a small outbox (up to 8 messages, 24 hours). The next time that node is heard on the mesh, the message goes out again automatically, up to 6 rounds. If it then gets through, your app gets the delivery ACK against the original message, so it flips from failed to delivered, and the T-Beam's screen says so too.
   - **Relayed but never confirmed.** Stock firmware stops retrying as soon as it hears any relay repeat your message, even if it never reaches the other person. MeshBoost waits 3 minutes for the destination's own ACK, and otherwise sends it again when that node is heard (at most twice more).
   - **Spaced rounds.** The wait after each failed round grows from 1 minute to an hour, so a weak link can't use up every round in minutes. If the node sends something to you, the wait drops back to 1 minute.
-  - **In order.** Several messages to one node go out oldest first, one at a time.
+  - **In order.** Several messages to one node go out oldest first, one at a time. As soon as the node confirms one, the rest follow within seconds instead of waiting their turn.
   - **Missing key.** If the other node answers that it doesn't have your encryption key, the message is sent again after your node's info (with the key) has gone out.
 - **Hop stretch.** A DM sent with a hop limit of 3 can never reach a node that is 5 hops away. When the destination's hop count is known and recent (heard in the last 3 hours), MeshBoost raises that one DM's hop limit to exactly what it needs (max 7). Stock firmware already does the same for replies. Only text DMs are affected, not broadcasts.
 
@@ -51,7 +51,7 @@ The channel is a normal Meshtastic API packet on private portnum **300**, addres
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.6.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+{"v":"1.7.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
  "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
@@ -91,7 +91,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.6.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.7.0: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default

@@ -16,6 +16,10 @@ class OutboxCore
     static constexpr uint8_t MAX_HANDOFFS = 3;
     static constexpr uint32_t HOLD_MS = 60UL * 1000UL;
     static constexpr uint32_t SPACING_MS = 30UL * 1000UL;
+    // Between messages to a destination that has just confirmed one: the link works now, so catch up while it does.
+    static constexpr uint32_t CATCH_UP_SPACING_MS = 5UL * 1000UL;
+    // When the destination confirms one message, one it was sent this long before and hasn't confirmed is taken as lost.
+    static constexpr uint32_t OVERTAKEN_MS = 30UL * 1000UL;
     static constexpr uint32_t TTL_MS = 24UL * 60UL * 60UL * 1000UL;
     // How long the destination's own ACK may take after a relay was overheard.
     static constexpr uint32_t CONFIRM_WAIT_MS = 3UL * 60UL * 1000UL;
@@ -37,6 +41,7 @@ class OutboxCore
         bool heard = false;     // the destination was heard since the last attempt ended
         bool heardNear = false; // ... directly, without a relay
         bool talking = false;   // ... with a packet addressed to us, so both directions work now
+        bool catchUp = false;   // the destination has just confirmed another held message
         bool refused = false;   // the destination answered this id with an error, and would again
         uint32_t dest = 0;
         uint32_t origId = 0;
@@ -191,13 +196,14 @@ class OutboxCore
     // a dead link costs one round of one message rather than a round of each.
     int nextDue(uint32_t nowMs) const
     {
-        if (sentOnce && nowMs - lastSendMs < SPACING_MS)
-            return -1;
         int best = -1;
         for (int i = 0; i < CAPACITY; i++) {
             const Entry &e = entries[i];
-            if (e.state != State::Waiting || !e.heard || nowMs - e.heardMs > HEARD_FRESH_MS ||
-                nowMs - e.changedMs < (e.talking ? HOLD_MS : holdMs(e.rounds)) || isBehindAnother(i))
+            if (e.state != State::Waiting || !e.heard || nowMs - e.heardMs > HEARD_FRESH_MS || isBehindAnother(i))
+                continue;
+            if (sentOnce && nowMs - lastSendMs < (e.catchUp ? CATCH_UP_SPACING_MS : SPACING_MS))
+                continue;
+            if (!e.catchUp && nowMs - e.changedMs < (e.talking ? HOLD_MS : holdMs(e.rounds)))
                 continue;
             if (best < 0 || isOlder(e, entries[best]))
                 best = i;
@@ -239,6 +245,8 @@ class OutboxCore
             *slotOut = i;
             // Late ACKs count in any state: the message has arrived, so it must not go out again.
             if (ackFrom == e.dest) {
+                if (e.phoneAck != PhoneAck::Delivered)
+                    startCatchUp(i, nowMs);
                 if (ackedId == e.origId) {
                     e = Entry();
                     return AckResult::Done;
@@ -358,13 +366,30 @@ class OutboxCore
         return true;
     }
 
-    static void forgetHeard(Entry &e) { e.heard = e.heardNear = e.talking = false; }
+    static void forgetHeard(Entry &e) { e.heard = e.heardNear = e.talking = e.catchUp = false; }
 
     // An error from the destination is a sign of life in itself.
     static void answered(Entry &e, uint32_t nowMs)
     {
         e.heard = true;
         e.heardMs = nowMs;
+    }
+
+    // The destination confirmed the message in `slot`, so what else we hold for it can follow right away.
+    void startCatchUp(int slot, uint32_t nowMs)
+    {
+        for (int i = 0; i < CAPACITY; i++) {
+            Entry &e = entries[i];
+            if (i == slot || e.dest != entries[slot].dest || e.phoneAck == PhoneAck::Delivered)
+                continue;
+            if (e.state == State::HandedOff && nowMs - e.changedMs >= OVERTAKEN_MS && e.rounds < MAX_ROUNDS &&
+                e.handoffs < MAX_HANDOFFS)
+                e.state = State::Waiting;
+            if (e.state != State::Waiting)
+                continue;
+            e.catchUp = e.heard = true;
+            e.heardMs = nowMs;
+        }
     }
 
     static bool isOlder(const Entry &a, const Entry &b) { return static_cast<int32_t>(a.order - b.order) < 0; }
@@ -385,6 +410,9 @@ class OutboxCore
         if (e.rounds < MAX_ROUNDS) {
             e.state = State::Waiting;
             e.changedMs = nowMs;
+            for (auto &o : entries)
+                if (o.dest == e.dest)
+                    o.catchUp = false; // the link is gone again
             return true;
         }
         // The messages queued behind it start over: they need a new sign of life too.
