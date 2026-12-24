@@ -13,6 +13,7 @@ SIMULATOR_APP packet; Air carries it to the other nodes, so a test can put nodes
 
 import json
 import os
+import random
 import signal
 import socket
 import struct
@@ -49,6 +50,8 @@ class Air:
     def __init__(self):
         self.nodes = []
         self.isolated = set()  # names of nodes out of everyone's range
+        self.loss = 0.0  # share of receptions that fail
+        self.random = random.Random(1)
 
     def isolate(self, node):
         self.isolated.add(node.name)
@@ -59,6 +62,8 @@ class Air:
     def carry(self, sender, packet):
         for node in list(self.nodes):
             if node is sender or {sender.name, node.name} & self.isolated:
+                continue
+            if self.random.random() < self.loss:
                 continue
             copy = mesh_pb2.MeshPacket()
             copy.CopyFrom(packet)
@@ -326,6 +331,41 @@ def test_held_message_survives_a_restart(a, b, c, air):
     assert b.texts().count("read this tomorrow") == 1, b.texts()
 
 
+def exchange(a, b, air, label, count):
+    """a writes to b while b says something once a minute. Returns the messages that never arrived."""
+    texts = [f"{label} {i}" for i in range(count)]
+    ids = {}
+    started = spoke = time.monotonic()
+    while time.monotonic() - started < 900:
+        if len(ids) < count:
+            text = texts[len(ids)]
+            ids[text] = a.say(b.num, text)
+            time.sleep(4)
+        if time.monotonic() - spoke > 60:
+            spoke = time.monotonic()
+            b.say(BROADCAST, "still here")
+        if len(ids) == count and all(delivered(a, packet_id, b)() for packet_id in ids.values()):
+            break
+        time.sleep(1)
+    got = [t for t in b.texts() if t in ids]
+    confirmed = [t for t in texts if delivered(a, ids[t], b)()]
+    lost = [t for t in texts if t not in got]
+    doubled = sorted({t for t in got if got.count(t) > 1})
+    print(f"{label}: {count} sent, {count - len(lost)} arrived, {len(confirmed)} confirmed, {len(doubled)} doubled, "
+          f"{time.monotonic() - started:.0f} s; lost {lost}, doubled {doubled}, order {[t.split()[-1] for t in got]}", flush=True)
+    assert not set(confirmed) & set(lost), "confirmed without having arrived"
+    return lost
+
+
+def test_messages_get_through_a_lossy_link(a, b, c, air):
+    air.loss = 0.35
+    try:
+        lost = exchange(a, b, air, "lossy", 25)
+    finally:
+        air.loss = 0
+    assert len(lost) <= 1, lost  # which packets get lost depends on timing, so leave room for bad luck
+
+
 TESTS = [
     test_official_client_connects,
     test_status_channel_answers,
@@ -333,6 +373,7 @@ TESTS = [
     test_message_is_delivered,
     test_held_message_survives_a_restart,
     test_held_messages_arrive_in_order_when_the_node_is_back,
+    test_messages_get_through_a_lossy_link,
 ]
 
 
@@ -368,9 +409,7 @@ def main():
                 if other is not node:
                     wait_for("the greeting", lambda: f"hello from {node.name}" in other.texts(), 60)
         time.sleep(20)
-        for test in TESTS:
-            if wanted and test.__name__ not in wanted:
-                continue
+        for test in [globals()[name] for name in wanted] or TESTS:
             started = time.monotonic()
             marks = [os.path.getsize(node.log.name) for node in nodes]
             try:
