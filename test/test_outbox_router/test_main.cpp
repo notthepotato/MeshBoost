@@ -317,7 +317,7 @@ void test_relayed_but_unconfirmed_dm_goes_out_again_and_is_reported_delivered(vo
     TEST_ASSERT_EQUAL_UINT32(1, radio->sentPackets.size());
 
     hearRemote(2);
-    run(10 * kSec);
+    run(2 * kSec); // less than the router's own first retry, which repeats the redelivery
     TEST_ASSERT_EQUAL_UINT32(2, radio->sentPackets.size());
     const PacketId again = radio->sentPackets.back().id;
     TEST_ASSERT_NOT_EQUAL(id, again); // relays would drop the old id
