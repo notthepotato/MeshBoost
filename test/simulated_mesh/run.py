@@ -44,15 +44,17 @@ class Air:
 
     def __init__(self):
         self.nodes = []
-        self.cut = set()
+        self.isolated = set()  # names of nodes out of everyone's range
 
-    def link(self, a, b, up):
-        pair = frozenset((a.name, b.name))
-        self.cut.discard(pair) if up else self.cut.add(pair)
+    def isolate(self, node):
+        self.isolated.add(node.name)
+
+    def join(self, node):
+        self.isolated.discard(node.name)
 
     def carry(self, sender, packet):
         for node in list(self.nodes):
-            if node is sender or frozenset((sender.name, node.name)) in self.cut:
+            if node is sender or {sender.name, node.name} & self.isolated:
                 continue
             copy = mesh_pb2.MeshPacket()
             copy.CopyFrom(packet)
@@ -67,6 +69,7 @@ class Node:
         self.binary, self.air, self.name, self.port, self.home = binary, air, name, port, home
         self.packets = []  # what the app received, without the simulated radio's own traffic
         self.num = 0
+        self.last_text = 0
         self.process = self.sock = None
         self.log = open(os.path.join(home, "node.log"), "ab")
         air.nodes.append(self)
@@ -159,6 +162,9 @@ class Node:
         self.send_data(self.num, portnums_pb2.PortNum.ADMIN_APP, message.SerializeToString())
 
     def say(self, to, text):
+        # The firmware refuses an app's texts that come less than 2 s apart.
+        time.sleep(max(0, self.last_text + 2.5 - time.monotonic()))
+        self.last_text = time.monotonic()
         return self.send_data(to, TEXT, text.encode(), want_ack=to != BROADCAST)
 
     def texts(self):
@@ -204,10 +210,10 @@ def outbox_holds(node, count):
 
 
 def failed(node, packet_id):
-    return lambda: any(error != mesh_pb2.Routing.Error.NONE for _, error in node.receipts(packet_id))
+    return lambda: (node.num, mesh_pb2.Routing.Error.MAX_RETRANSMIT) in node.receipts(packet_id)
 
 
-def test_official_client_connects(a, b, air):
+def test_official_client_connects(a, b, c, air):
     a.disconnect()
     client = TCPInterface("127.0.0.1", portNumber=a.port, timeout=60)
     try:
@@ -218,54 +224,60 @@ def test_official_client_connects(a, b, air):
         a.connect()
 
 
-def test_status_channel_answers(a, b, air):
+def test_status_channel_answers(a, b, c, air):
     status = a.meshboost("status")
     assert status["ok"] == 1 and status["ob"] == [1, 0], status
     assert a.meshboost("nonsense")["ok"] == 0
 
 
-def test_message_is_delivered(a, b, air):
+def test_message_is_delivered(a, b, c, air):
     sent = a.say(b.num, "hello there")
     wait_for("the message", lambda: "hello there" in b.texts(), 30)
     wait_for("its receipt", delivered(a, sent, b), 30)
 
 
-def test_held_message_arrives_when_the_node_is_back(a, b, air):
-    air.link(a, b, False)
-    sent = a.say(b.num, "are you around?")
+def test_held_messages_arrive_in_order_when_the_node_is_back(a, b, c, air):
+    air.isolate(b)
+    texts = ["are you around?", "call me", "bring the radio"]
+    sent = [a.say(b.num, text) for text in texts]
+    for packet_id in sent:
+        # c is still in range and relays, so a hears its message repeated and reports no failure.
+        wait_for("the send to end", lambda: a.receipts(packet_id), 60)
+    air.join(b)
+    b.say(BROADCAST, "back in range")
+    wait_for("the held messages", lambda: set(texts) <= set(b.texts()), 600)
+    for packet_id in sent:
+        wait_for("its receipt", delivered(a, packet_id, b), 30)
+    wait_for("the outbox to empty", outbox_holds(a, 0), 10)
+    time.sleep(10)
+    assert [t for t in b.texts() if t in texts] == texts, b.texts()
+
+
+def test_held_message_survives_a_restart(a, b, c, air):
+    air.isolate(a)
+    sent = a.say(b.num, "read this tomorrow")
     wait_for("the send to fail", failed(a, sent), 60)
     wait_for("the outbox to hold it", outbox_holds(a, 1), 10)
     assert a.meshboost("outbox list")["obl"][0][0] == b.num
-    air.link(a, b, True)
-    b.say(BROADCAST, "back in range")
-    wait_for("the held message", lambda: "are you around?" in b.texts(), 120)
-    wait_for("its receipt", delivered(a, sent, b), 30)
-    wait_for("the outbox to empty", outbox_holds(a, 0), 10)
-    time.sleep(10)
-    assert b.texts().count("are you around?") == 1, b.texts()
-
-
-def test_held_message_survives_a_restart(a, b, air):
-    air.link(a, b, False)
-    sent = a.say(b.num, "read this tomorrow")
-    wait_for("the send to fail", failed(a, sent), 60)
     time.sleep(35)  # it is written to flash at most every 30 s
     a.stop()
     a.packets.clear()
     a.start()
-    assert a.meshboost("status")["ob"] == [1, 1]
-    air.link(a, b, True)
+    assert outbox_holds(a, 1)()
+    air.join(a)
     b.say(BROADCAST, "back again")
     wait_for("the held message", lambda: "read this tomorrow" in b.texts(), 120)
     wait_for("its receipt", delivered(a, sent, b), 30)
+    time.sleep(10)
+    assert b.texts().count("read this tomorrow") == 1, b.texts()
 
 
 TESTS = [
     test_official_client_connects,
     test_status_channel_answers,
     test_message_is_delivered,
-    test_held_message_arrives_when_the_node_is_back,
     test_held_message_survives_a_restart,
+    test_held_messages_arrive_in_order_when_the_node_is_back,
 ]
 
 
@@ -286,18 +298,19 @@ def main():
     nodes = []
     failures = 0
     try:
-        for i, name in enumerate(("a", "b")):
+        for i, name in enumerate(("a", "b", "c")):
             home = os.path.join(root, name)
             os.mkdir(home)
             node = Node(binary, air, name, 4501 + i, home)
             nodes.append(node)
             node.start()
             node.set_region()
-        a, b = nodes
-        # Both must know the other's key before they can send direct messages.
-        for node, other in ((a, b), (b, a)):
+        # Each must know the others' keys before they can send direct messages.
+        for node in nodes:
             node.say(BROADCAST, f"hello from {node.name}")
-            wait_for("the greeting", lambda: f"hello from {node.name}" in other.texts(), 60)
+            for other in nodes:
+                if other is not node:
+                    wait_for("the greeting", lambda: f"hello from {node.name}" in other.texts(), 60)
         time.sleep(20)
         for test in TESTS:
             if wanted and test.__name__ not in wanted:
@@ -305,7 +318,7 @@ def main():
             started = time.monotonic()
             marks = [os.path.getsize(node.log.name) for node in nodes]
             try:
-                test(a, b, air)
+                test(*nodes, air)
                 print(f"PASS {test.__name__} ({time.monotonic() - started:.0f} s)", flush=True)
             except Exception:
                 failures += 1
@@ -314,7 +327,7 @@ def main():
                 for node, mark in zip(nodes, marks):
                     print_log(node, mark)
             finally:
-                air.link(a, b, True)
+                air.isolated.clear()
     finally:
         for node in nodes:
             if node.process:
