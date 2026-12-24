@@ -51,8 +51,8 @@ jobs:
           restore-keys: router-tests-
 
       # Verbose, so that a sanitizer report is in the log
-      - name: Run the outbox suite
-        run: pio test -e coverage -f test_outbox_router -vv
+      - name: Run the MeshBoost suites
+        run: pio test -e coverage -f test_outbox_router -f test_two_api_clients -vv
 
       - name: Save compiled objects
         if: always()
@@ -65,6 +65,7 @@ jobs:
         run: >
           pio test -e coverage
           -f test_reliable_ack_matrix -f test_nexthop_routing -f test_tophone_queue
+          -f test_phone_api_config_dump
 
   firmware:
     name: build-${{ matrix.env }}
