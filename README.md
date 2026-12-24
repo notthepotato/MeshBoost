@@ -18,6 +18,7 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 ### Longer battery life
 
 - **Battery saver.** When running on battery with no charger connected, periodic broadcasts (position, telemetry) and GPS wake-ups are stretched **2×** below 30 % and **4×** below 15 %. It switches off as soon as the charger is plugged in or the battery climbs back 5 % above the threshold. Your saved settings are never changed; the scaling happens at runtime.
+- **Unplugged computers are noticed.** Stock firmware treats a computer on USB as connected for 15 minutes after its last word, which keeps the screen on and sends its messages nowhere. On the T-Beam Supreme, MeshBoost closes the connection 30 seconds after the cable is pulled, and keeps the last 10 messages for when it is plugged back in.
 - **Runtime estimate.** Learns how fast your battery percentage drops and shows roughly how much time is left. No battery-capacity setting needed.
 
 ### Better screen and menus (OLED / BaseUI)
@@ -46,7 +47,7 @@ The channel is a normal Meshtastic API packet on private portnum **300**, addres
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.4.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+{"v":"1.5.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
  "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
@@ -86,7 +87,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.4.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.5.0: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default

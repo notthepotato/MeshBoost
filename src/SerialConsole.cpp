@@ -7,6 +7,7 @@
 #include "PowerFSM.h"
 #include "SerialConsole.h"
 #include "Throttle.h"
+#include "UptimeClock.h"
 #include "concurrency/LockGuard.h"
 #include "main.h"
 #include "time.h"
@@ -27,6 +28,12 @@
 #if defined(IS_USB_HWCDC) && defined(CONFIG_IDF_TARGET_ESP32S3)
 #include "soc/usb_serial_jtag_struct.h"
 #define HWCDC_TX_KICK
+#endif
+
+#if defined(IS_USB_HWCDC) && !MESHTASTIC_EXCLUDE_MESHBOOST
+#include "meshboost/UnplugDetector.h"
+#define HAS_UNPLUG_DETECTOR
+static meshboost::UnplugDetector unplugDetector; // file scope: PhoneAPI's layout must not grow (see PhoneAPI.h)
 #endif
 
 #ifdef RP2040_SLOW_CLOCK
@@ -239,6 +246,13 @@ void SerialConsole::rxInt()
 /// Infer serial client connectivity from recent API contact.
 bool SerialConsole::checkIsConnected()
 {
+#ifdef HAS_UNPLUG_DETECTOR
+    // Otherwise an unplugged computer counts as connected for 15 minutes: the screen stays on and its messages are lost.
+    if (unplugDetector.update(HWCDC::isPlugged(), lastContactMsec, Time::getMillis())) {
+        LOG_INFO("USB unplugged");
+        return false;
+    }
+#endif
     return Throttle::isWithinTimespanMs(lastContactMsec, SERIAL_CONNECTION_TIMEOUT);
 }
 

@@ -2,23 +2,28 @@
 //   - meshboost::BatterySaverPolicy and meshboost::RuntimeEstimator in src/meshboost/BatterySaverPolicy.h
 //   - meshboost::demodFloorDb / linkMarginDb / gradeForMargin / MarginWindow in src/meshboost/LinkMargin.h
 //   - meshboost::stretchedHopLimit in src/meshboost/HopPolicy.h
+//   - meshboost::UnplugDetector in src/meshboost/UnplugDetector.h
 //
 // Why: the battery saver multiplies every periodic broadcast interval through
 // Default::getConfiguredOrDefaultMsScaled() and the GPS wake interval through
 // GPSUpdateScheduling::msUntilNextSearch(), so its level must engage only on a draining battery, step
 // with hysteresis, and drop to x1 the moment external power appears. The link margin drives the Link
 // screen people aim antennas by, so the floor per spreading factor must match the modem datasheets. The
-// hop stretch decides whether a DM can reach a node more hops away than the configured hop limit.
+// hop stretch decides whether a DM can reach a node more hops away than the configured hop limit. The
+// unplug detector closes the USB client's connection from SerialConsole::checkIsConnected(), on a link
+// check that is known to miss while USB is fine.
 //
 // Regressions guarded: a saver that engages on USB power or with no battery, one that flaps at the
 // threshold, one that skips straight from Deep to Off on a small rebound; a runtime estimate produced
 // from a single noisy reading or before enough time has passed; a margin computed against the wrong
 // floor (LongFast is SF11, -17.5 dB); and a hop stretch that lowers a hop limit, acts on stale hop
-// counts, exceeds HOP_MAX, or overrides a deliberate hop_limit of 0.
+// counts, exceeds HOP_MAX, or overrides a deliberate hop_limit of 0; and an unplug detector that drops a
+// working connection on scattered misses, on time slept through, or while the client is still talking.
 #include "TestUtil.h"
 #include "meshboost/BatterySaverPolicy.h"
 #include "meshboost/HopPolicy.h"
 #include "meshboost/LinkMargin.h"
+#include "meshboost/UnplugDetector.h"
 #include <unity.h>
 
 using meshboost::BatterySaverPolicy;
@@ -185,6 +190,60 @@ void test_hop_stretch_ignores_unknown_stale_or_zero_hop(void)
     TEST_ASSERT_EQUAL_UINT8(0, meshboost::stretchedHopLimit(0, true, 5, 60, 7));
 }
 
+// --- unplug detector ---
+
+// Samples every 250 ms, as the console thread does while the link is missing. Returns when it first reports the client
+// gone, or 0.
+static uint32_t firstGone(meshboost::UnplugDetector &d, bool linked, uint32_t lastContact, uint32_t from, uint32_t until)
+{
+    for (uint32_t t = from; t < until; t += 250)
+        if (d.update(linked, lastContact, t))
+            return t;
+    return 0;
+}
+
+void test_unplug_is_reported_after_an_unbroken_miss(void)
+{
+    meshboost::UnplugDetector d;
+    TEST_ASSERT_EQUAL_UINT32(0, firstGone(d, true, 1000, 1000, 100000));
+    TEST_ASSERT_EQUAL_UINT32(130000, firstGone(d, false, 1000, 100000, 200000));
+}
+
+void test_unplug_ignores_scattered_misses(void)
+{
+    meshboost::UnplugDetector d;
+    for (uint32_t t = 100000; t < 400000; t += 25000) {
+        TEST_ASSERT_EQUAL_UINT32(0, firstGone(d, false, 1000, t, t + 24750));
+        TEST_ASSERT_FALSE(d.update(true, 1000, t + 24750));
+    }
+}
+
+void test_unplug_waits_while_the_client_still_talks(void)
+{
+    meshboost::UnplugDetector d;
+    TEST_ASSERT_EQUAL_UINT32(150000, firstGone(d, false, 120000, 100000, 200000));
+}
+
+void test_unplug_does_not_count_time_it_was_not_sampled(void)
+{
+    meshboost::UnplugDetector d;
+    TEST_ASSERT_FALSE(d.update(false, 1000, 100000));
+    TEST_ASSERT_FALSE(d.update(false, 1000, 400000));
+    TEST_ASSERT_EQUAL_UINT32(430000, firstGone(d, false, 1000, 400250, 500000));
+}
+
+void test_unplug_survives_the_clock_wrapping(void)
+{
+    meshboost::UnplugDetector d;
+    const uint32_t start = UINT32_MAX - 10000;
+    bool gone = false;
+    uint32_t waited = 0;
+    for (; waited <= 60000 && !gone; waited += 250)
+        gone = d.update(false, start - 60000, start + waited);
+    TEST_ASSERT_TRUE(gone);
+    TEST_ASSERT_EQUAL_UINT32(30000, waited - 250);
+}
+
 void setup()
 {
     initializeTestEnvironment();
@@ -205,6 +264,11 @@ void setup()
     RUN_TEST(test_margin_window_rolls);
     RUN_TEST(test_hop_stretch_only_raises_to_what_is_needed);
     RUN_TEST(test_hop_stretch_ignores_unknown_stale_or_zero_hop);
+    RUN_TEST(test_unplug_is_reported_after_an_unbroken_miss);
+    RUN_TEST(test_unplug_ignores_scattered_misses);
+    RUN_TEST(test_unplug_waits_while_the_client_still_talks);
+    RUN_TEST(test_unplug_does_not_count_time_it_was_not_sampled);
+    RUN_TEST(test_unplug_survives_the_clock_wrapping);
     exit(UNITY_END());
 }
 
