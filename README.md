@@ -8,7 +8,11 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 
 ### Fewer lost messages
 
-- **DM outbox.** In stock firmware, a direct message to a node that is off or out of range gives up after its retries and shows as failed. MeshBoost keeps it in a small outbox (up to 8 messages, 24 hours). The next time that node is heard on the mesh, the message goes out again automatically, up to 5 rounds. If it then gets through, your app gets the delivery ACK against the original message, so it flips from failed to delivered.
+- **DM outbox.** In stock firmware, a direct message to a node that is off or out of range gives up after its retries and shows as failed. MeshBoost keeps it in a small outbox (up to 8 messages, 24 hours). The next time that node is heard on the mesh, the message goes out again automatically, up to 6 rounds. If it then gets through, your app gets the delivery ACK against the original message, so it flips from failed to delivered.
+  - **Relayed but never confirmed.** Stock firmware stops retrying as soon as it hears any relay repeat your message, even if it never reaches the other person. MeshBoost waits 3 minutes for the destination's own ACK, and otherwise sends it again when that node is heard (at most twice more).
+  - **Spaced rounds.** The wait after each failed round grows from 1 minute to an hour, so a weak link can't use up every round in minutes. If the node sends something to you, the wait drops back to 1 minute.
+  - **In order.** Several messages to one node go out oldest first, one at a time.
+  - **Missing key.** If the other node answers that it doesn't have your encryption key, the message is sent again after your node's info (with the key) has gone out.
 - **Hop stretch.** A DM sent with a hop limit of 3 can never reach a node that is 5 hops away. When the destination's hop count is known and recent (heard in the last 3 hours), MeshBoost raises that one DM's hop limit to exactly what it needs (max 7). Stock firmware already does the same for replies. Only text DMs are affected, not broadcasts.
 
 ### Longer battery life
@@ -19,7 +23,7 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 ### Better screen and menus (OLED / BaseUI)
 
 - **Link screen.** Shows the last packet's RSSI and SNR, a live link-margin bar, the average and worst margin over the last 16 packets, and your strongest direct neighbors.
-- **Battery screen.** Shows battery %, voltage and charge state, the time-left estimate, the battery-saver level and the outbox count.
+- **Battery screen.** Shows battery %, voltage and charge state, the time-left estimate, the battery-saver level, the outbox count, and which apps are connected (for example `Apps: BT+USB`).
 - **MeshBoost menu** under *System*: turn the battery saver, DM outbox and hop stretch on or off, and clear the outbox. Settings survive reboots (`/prefs/meshboost`).
 - Both screens can be hidden from *Display Options → Show/Hide Frames*.
 
@@ -42,7 +46,7 @@ The channel is a normal Meshtastic API packet on private portnum **300**, addres
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.1.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+{"v":"1.2.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
  "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
@@ -80,7 +84,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.1.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.2.0: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default
@@ -131,8 +135,9 @@ On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboo
 ## Good to know
 
 - The outbox lives in RAM, so held messages are lost on reboot.
-- If you resend a failed DM by hand **and** the outbox later delivers its copy, the other person gets it twice. Clear the outbox from the menu if you resent manually.
-- A redelivery uses a new packet ID, because relays drop repeats of an ID they've already seen. That ID swap is why the delivery ACK is translated back to the original.
+- If you resend a held DM by hand, the outbox drops its own copy, so the other person doesn't get it twice from that.
+- If a message arrives but every ACK for it is lost on the way back, the other person can see it more than once.
+- A redelivery uses a new packet ID, because relays drop repeats of an ID they've already seen. The exception is the first redelivery to a node that hears you directly: it repeats the original ID, so a node that already has the message just confirms it again. The ID swap is why the delivery ACK is translated back to the original.
 - Log lines start with `MeshBoost:`, so `pio device monitor` shows exactly when a DM is held, redelivered or acknowledged and when the saver changes level.
 
 ## Code map
@@ -140,6 +145,7 @@ On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboo
 | Path | What |
 | --- | --- |
 | `src/meshboost/OutboxCore.h` | DM outbox state machine (pure, unit-tested) |
+| `src/meshboost/ClientLine.h` | Connected-apps line (pure, unit-tested) |
 | `src/meshboost/BatterySaverPolicy.h` | Battery saver levels and runtime estimator (pure, unit-tested) |
 | `src/meshboost/LinkMargin.h` | Decode floors, link margin and grades (pure, unit-tested) |
 | `src/meshboost/HopPolicy.h` | DM hop stretch rule (pure, unit-tested) |

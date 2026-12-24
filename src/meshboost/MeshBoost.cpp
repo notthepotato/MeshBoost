@@ -46,6 +46,13 @@ bool isTextDm(const meshtastic_MeshPacket *p)
            IS_ONE_OF(p->decoded.portnum, meshtastic_PortNum_TEXT_MESSAGE_APP, meshtastic_PortNum_TEXT_MESSAGE_COMPRESSED_APP);
 }
 
+// Errors the destination may answer a text DM with that a later copy can get past. For an unknown key the router
+// has just sent our NodeInfo, which carries it.
+bool isRetryable(meshtastic_Routing_Error reason)
+{
+    return IS_ONE_OF(reason, meshtastic_Routing_Error_PKI_UNKNOWN_PUBKEY, meshtastic_Routing_Error_RATE_LIMIT_EXCEEDED);
+}
+
 bool isLoRa(const meshtastic_MeshPacket *p)
 {
     return p->transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_LORA ||
@@ -70,9 +77,9 @@ uint8_t MeshBoost::currentSpreadFactor()
 
 void MeshBoost::prepareOutgoing(meshtastic_MeshPacket *p)
 {
-#if USERPREFS_EVENT_MODE
-    (void)p;
-#else
+    if (isTextDm(p))
+        dropResent(p);
+#if !USERPREFS_EVENT_MODE
     if (!settings.hopStretchEnabled || !isTextDm(p))
         return;
     const meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(p->to);
@@ -89,7 +96,8 @@ void MeshBoost::prepareOutgoing(meshtastic_MeshPacket *p)
 void MeshBoost::onPacketHeard(const meshtastic_MeshPacket *p)
 {
     const uint32_t now = Time::getMillis();
-    if (!isFromUs(p) && outbox.onHeard(getFrom(p)))
+    const bool near = isLoRa(p) && !p->via_mqtt && getHopsAway(*p) == 0;
+    if (!isFromUs(p) && outbox.onHeard(getFrom(p), near, isToUs(p), now))
         LOG_INFO("MeshBoost: 0x%08x is back, queued DM redelivery", getFrom(p));
     if (!isLoRa(p) || (p->rx_snr == 0 && p->rx_rssi == 0))
         return;
@@ -101,6 +109,16 @@ void MeshBoost::onPacketHeard(const meshtastic_MeshPacket *p)
     lastHops = p->hop_start >= p->hop_limit ? p->hop_start - p->hop_limit : 0;
     lastHeardMs = now;
     margins.add(linkMarginDb(p->rx_snr, currentSpreadFactor()));
+}
+
+void MeshBoost::keepPacket(int slot, const meshtastic_MeshPacket *p, bool evicted)
+{
+    if (evicted)
+        LOG_WARN("MeshBoost: outbox full, dropped the oldest held DM");
+    freePacket(slot);
+    packets[slot] = new (std::nothrow) meshtastic_MeshPacket(*p);
+    if (!packets[slot])
+        outbox.release(slot);
 }
 
 void MeshBoost::onReliableSendFailed(const meshtastic_MeshPacket *p)
@@ -120,36 +138,75 @@ void MeshBoost::onReliableSendFailed(const meshtastic_MeshPacket *p)
     case OutboxCore::FailResult::NotOurs:
         break;
     }
-    if (!settings.outboxEnabled)
+    if (!settings.outboxEnabled || outbox.owns(p->id))
         return;
 
     bool evicted = false;
     slot = outbox.stash(p->to, p->id, now, &evicted);
-    if (evicted)
-        LOG_WARN("MeshBoost: outbox full, dropped the oldest held DM");
-    freePacket(slot);
-    packets[slot] = new (std::nothrow) meshtastic_MeshPacket(*p);
-    if (!packets[slot]) {
-        outbox.release(slot);
-        return;
-    }
+    keepPacket(slot, p, evicted);
     LOG_INFO("MeshBoost: holding DM 0x%08x for 0x%08x until it is heard again", p->id, p->to);
     setIntervalFromNow(BUSY_INTERVAL_MS);
 }
 
-void MeshBoost::onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, PacketId nakId)
+void MeshBoost::onSendRelayed(const meshtastic_MeshPacket *p)
+{
+    if (!settings.outboxEnabled || !isTextDm(p) || outbox.owns(p->id))
+        return;
+    bool evicted = false;
+    const int slot = outbox.stashRelayed(p->to, p->id, Time::getMillis(), &evicted);
+    keepPacket(slot, p, evicted);
+    LOG_DEBUG("MeshBoost: DM 0x%08x relayed, waiting for 0x%08x to confirm it", p->id, p->to);
+}
+
+void MeshBoost::onSendRefused(const meshtastic_MeshPacket *p, meshtastic_Routing_Error reason)
+{
+    if (!settings.outboxEnabled || !isTextDm(p) || !isRetryable(reason) || outbox.owns(p->id))
+        return;
+    bool evicted = false;
+    const int slot = outbox.stashRefused(p->to, p->id, Time::getMillis(), &evicted);
+    keepPacket(slot, p, evicted);
+    LOG_INFO("MeshBoost: 0x%08x refused DM 0x%08x (error %d), will send it again", p->to, p->id, reason);
+    setIntervalFromNow(BUSY_INTERVAL_MS);
+}
+
+void MeshBoost::onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, PacketId nakId, meshtastic_Routing_Error reason)
 {
     const uint32_t now = Time::getMillis();
+    int slot = -1;
     if (ackId) {
-        if (outbox.onAck(ackId, getFrom(p), now) >= 0)
+        switch (outbox.onAck(ackId, getFrom(p), now, &slot)) {
+        case OutboxCore::AckResult::Report:
             setIntervalFromNow(0);
+            break;
+        case OutboxCore::AckResult::Done:
+            LOG_DEBUG("MeshBoost: DM 0x%08x confirmed by 0x%08x", ackId, getFrom(p));
+            freePacket(slot);
+            break;
+        default:
+            break;
+        }
         return;
     }
     if (!nakId)
         return;
-    int slot = -1;
-    if (outbox.onLiveFailed(nakId, now, &slot) == OutboxCore::FailResult::GaveUp)
+    const auto result = isFromUs(p) ? outbox.onLiveFailed(nakId, now, &slot)
+                                    : outbox.onRefused(nakId, getFrom(p), isRetryable(reason), now, &slot);
+    if (result == OutboxCore::FailResult::GaveUp)
         freePacket(slot);
+}
+
+void MeshBoost::dropResent(const meshtastic_MeshPacket *p)
+{
+    for (int i = -1; (i = outbox.findOther(p->to, p->id, i + 1)) >= 0;) {
+        const meshtastic_MeshPacket *held = packets[i];
+        if (!held || held->decoded.portnum != p->decoded.portnum || held->decoded.reply_id != p->decoded.reply_id ||
+            held->decoded.emoji != p->decoded.emoji || held->decoded.payload.size != p->decoded.payload.size ||
+            memcmp(held->decoded.payload.bytes, p->decoded.payload.bytes, p->decoded.payload.size) != 0)
+            continue;
+        LOG_INFO("MeshBoost: DM 0x%08x was sent again as 0x%08x, dropping the held copy", outbox.at(i).origId, p->id);
+        outbox.release(i);
+        freePacket(i);
+    }
 }
 
 uint32_t MeshBoost::minutesRemaining() const
@@ -240,14 +297,20 @@ void MeshBoost::sendRedelivery(int slot, uint32_t now)
     meshtastic_MeshPacket *copy = packetPool.allocCopy(*packets[slot]);
     if (!copy)
         return;
-    // A fresh id: relays still holding the original in their history would drop a repeat as a dupe.
-    copy->id = generatePacketId();
+    if (!outbox.reuseOriginalId(slot))
+        copy->id = generatePacketId();
+    const PacketId id = copy->id;
     copy->next_hop = NO_NEXT_HOP_PREFERENCE;
     outbox.markSent(slot, copy->id, now);
     LOG_INFO("MeshBoost: redelivering DM 0x%08x to 0x%08x as 0x%08x (round %u)", outbox.at(slot).origId, copy->to, copy->id,
              outbox.at(slot).rounds);
-    if (router->sendLocal(copy, RX_SRC_LOCAL) == ERRNO_SHOULD_RELEASE)
+    const ErrorCode result = router->sendLocal(copy, RX_SRC_LOCAL);
+    if (result == ERRNO_SHOULD_RELEASE)
         packetPool.release(copy);
+    // Not every refusal comes with a NAK. One that did has already been counted, which makes this a no-op.
+    int failed = -1;
+    if (result != ERRNO_OK && outbox.onLiveFailed(id, now, &failed) == OutboxCore::FailResult::GaveUp)
+        freePacket(failed);
 }
 
 int32_t MeshBoost::runOnce()
@@ -267,7 +330,7 @@ int32_t MeshBoost::runOnce()
 
     const int expired = outbox.expire(now);
     if (expired >= 0) {
-        LOG_INFO("MeshBoost: dropped an expired held DM");
+        LOG_INFO("MeshBoost: stopped holding a DM that was never confirmed");
         freePacket(expired);
     }
 

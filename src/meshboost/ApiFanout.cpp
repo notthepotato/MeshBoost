@@ -133,8 +133,8 @@ void fanoutNoteSent(PhoneAPI *client, const meshtastic_MeshPacket &p)
 
 void fanoutShareSentText(PhoneAPI *client, const meshtastic_MeshPacket &p)
 {
-    if (p.which_payload_variant != meshtastic_MeshPacket_decoded_tag || p.decoded.portnum != meshtastic_PortNum_TEXT_MESSAGE_APP ||
-        !nodeDB)
+    if (p.which_payload_variant != meshtastic_MeshPacket_decoded_tag ||
+        p.decoded.portnum != meshtastic_PortNum_TEXT_MESSAGE_APP || !nodeDB)
         return;
     meshtastic_MeshPacket copy = p;
     copy.from = nodeDB->getNodeNum(); // clients send with from = 0
@@ -200,17 +200,14 @@ bool fanoutDeliverMeshBoostReply(meshtastic_MeshPacket *p)
     return true;
 }
 
-void fanoutCountClients(uint8_t *total, uint8_t *bluetooth)
+ClientCounts fanoutCountClients()
 {
     concurrency::LockGuard g(fanoutLock());
-    *total = *bluetooth = 0;
-    for (PhoneAPI *c : clients) {
-        if (c && c->isSendingPackets()) {
-            (*total)++;
-            if (c->meshBoostIsBluetooth())
-                (*bluetooth)++;
-        }
-    }
+    ClientCounts counts;
+    for (PhoneAPI *c : clients)
+        if (c && c->isSendingPackets())
+            counts.add(c->meshBoostLink());
+    return counts;
 }
 
 meshtastic_MeshPacket *fanoutTakePacket(PhoneAPI *client)

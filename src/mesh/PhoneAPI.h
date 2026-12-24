@@ -3,6 +3,7 @@
 #include "Observer.h"
 #include "concurrency/Lock.h"
 #include "mesh-pb-constants.h"
+#include "meshboost/ClientLine.h"
 #include "meshtastic/portnums.pb.h"
 #include <atomic>
 #include <cstdint>
@@ -198,7 +199,13 @@ class PhoneAPI
 #if !MESHTASTIC_EXCLUDE_MESHBOOST
     /// MeshBoost queued a packet copy for this connection only: tell its client to read (BLE reads only when notified).
     void meshBoostWake();
-    bool meshBoostIsBluetooth() const { return api_type == TYPE_BLE; }
+    meshboost::ClientLink meshBoostLink() const
+    {
+        return api_type == TYPE_BLE                               ? meshboost::ClientLink::Bluetooth
+               : api_type == TYPE_ETH                             ? meshboost::ClientLink::Ethernet
+               : (api_type == TYPE_WIFI || api_type == TYPE_HTTP) ? meshboost::ClientLink::Wifi
+                                                                  : meshboost::ClientLink::Usb;
+    }
 #endif
 
 #ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL

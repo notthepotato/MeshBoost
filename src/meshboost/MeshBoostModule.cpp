@@ -18,7 +18,9 @@ MeshBoostModule::MeshBoostModule() : SinglePortModule("MeshBoost", static_cast<m
 static ApiStatus collectStatus()
 {
     ApiStatus s;
-    fanoutCountClients(&s.clients, &s.bleClients);
+    const ClientCounts clients = fanoutCountClients();
+    s.clients = clients.total();
+    s.bleClients = clients.of(ClientLink::Bluetooth);
     if (powerStatus) {
         s.hasBattery = powerStatus->getHasBattery();
         s.batteryPct = s.hasBattery ? powerStatus->getBatteryChargePercent() : 0;

@@ -11,10 +11,14 @@
 // client being handed to another; and a slow client's ring growing without bound.
 #include "TestUtil.h"
 #include "meshboost/ApiFanout.h"
+#include "meshboost/ClientLine.h"
 #include <unity.h>
 
+using meshboost::ClientCounts;
+using meshboost::ClientLink;
 using meshboost::FanoutHub;
 using meshboost::FanoutRing;
+using meshboost::formatClientLine;
 
 namespace
 {
@@ -154,6 +158,29 @@ void test_clients_beyond_capacity_are_skipped_not_mixed_up(void)
     TEST_ASSERT_EQUAL_INT(0, liveCopies);
 }
 
+// The Battery screen's "Apps" line (src/meshboost/ClientLine.h). A 128 px OLED fits about 21 characters, and a
+// line cut short must still be a valid string.
+void test_client_line_lists_each_kind_of_connection(void)
+{
+    char buf[40];
+    ClientCounts c;
+    formatClientLine(buf, sizeof(buf), c);
+    TEST_ASSERT_EQUAL_STRING("Apps: none connected", buf);
+    c.add(ClientLink::Usb);
+    formatClientLine(buf, sizeof(buf), c);
+    TEST_ASSERT_EQUAL_STRING("Apps: USB", buf);
+    c.add(ClientLink::Bluetooth);
+    c.add(ClientLink::Wifi);
+    c.add(ClientLink::Wifi);
+    formatClientLine(buf, sizeof(buf), c);
+    TEST_ASSERT_EQUAL_STRING("Apps: BT+USB+WiFi x2", buf);
+    TEST_ASSERT_EQUAL_UINT8(4, c.total());
+    TEST_ASSERT_EQUAL_UINT8(1, c.of(ClientLink::Bluetooth));
+    char tiny[9];
+    formatClientLine(tiny, sizeof(tiny), c);
+    TEST_ASSERT_EQUAL_STRING("Apps: BT", tiny);
+}
+
 void setup()
 {
     initializeTestEnvironment();
@@ -164,6 +191,7 @@ void setup()
     RUN_TEST(test_slow_client_keeps_only_the_newest_and_nothing_leaks);
     RUN_TEST(test_failed_copy_is_skipped);
     RUN_TEST(test_clients_beyond_capacity_are_skipped_not_mixed_up);
+    RUN_TEST(test_client_line_lists_each_kind_of_connection);
     exit(UNITY_END());
 }
 

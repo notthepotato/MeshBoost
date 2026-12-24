@@ -7,6 +7,7 @@
 #include "PowerStatus.h"
 #include "graphics/ScreenFonts.h"
 #include "graphics/SharedUIDisplay.h"
+#include "meshboost/ApiFanoutGlue.h"
 #include <stdio.h>
 
 namespace graphics
@@ -187,7 +188,7 @@ void drawBatteryFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x
         drawLine(display, x, y, 4, buf);
     }
 
-    snprintf(buf, sizeof(buf), "MeshBoost %s", MESHBOOST_VERSION);
+    meshboost::formatClientLine(buf, sizeof(buf), meshboost::fanoutCountClients());
     drawLine(display, x, y, 5, buf);
 
     graphics::drawCommonFooter(display, x, y);

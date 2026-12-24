@@ -7,7 +7,7 @@
 #define MESHTASTIC_EXCLUDE_MESHBOOST 1
 #endif
 
-#define MESHBOOST_VERSION "1.1.0"
+#define MESHBOOST_VERSION "1.2.0"
 
 namespace meshboost
 {
@@ -59,7 +59,10 @@ class MeshBoost : private concurrency::OSThread
     void prepareOutgoing(meshtastic_MeshPacket *p);
     void onPacketHeard(const meshtastic_MeshPacket *p);
     void onReliableSendFailed(const meshtastic_MeshPacket *p);
-    void onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, PacketId nakId);
+    // `p` is still pending when these run: a relay was overheard passing it on / its destination answered with an error.
+    void onSendRelayed(const meshtastic_MeshPacket *p);
+    void onSendRefused(const meshtastic_MeshPacket *p, meshtastic_Routing_Error reason);
+    void onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, PacketId nakId, meshtastic_Routing_Error reason);
 
     uint8_t intervalMultiplier() const { return saver.multiplier(); }
     BatterySaverPolicy::Level saverLevel() const { return saver.getLevel(); }
@@ -88,6 +91,8 @@ class MeshBoost : private concurrency::OSThread
     void sendPhoneAck(int slot);
     void sendRedelivery(int slot, uint32_t now);
     void freePacket(int slot);
+    void keepPacket(int slot, const meshtastic_MeshPacket *p, bool evicted);
+    void dropResent(const meshtastic_MeshPacket *p);
 
     Settings settings;
     BatterySaverPolicy saver;

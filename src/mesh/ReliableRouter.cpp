@@ -88,6 +88,10 @@ void ReliableRouter::perhapsGenerateImplicitAckForOwnOverheard(const meshtastic_
     auto old = findPendingPacket(key);
     if (old) {
         LOG_DEBUG("Generate implicit ack");
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+        if (meshBoost && isLoRaTransport(p->transport_mechanism))
+            meshBoost->onSendRelayed(old->packet);
+#endif
         // NOTE: we do NOT check p->wantAck here because p is the INCOMING rebroadcast and that packet is not expected to be
         // marked as wantAck
         // Pass the overheard rebroadcast as the relay source so the ack carries the relaying node's id
@@ -203,11 +207,16 @@ void ReliableRouter::sniffReceived(const meshtastic_MeshPacket *p, const meshtas
                 if (!isBroadcast(getFrom(p)))
                     noteRouteSuccess(getFrom(p), Time::stampMillis());
             } else {
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+                const PendingPacket *refused = isFromUs(p) ? nullptr : findPendingPacket(GlobalPacketId(p->to, nakId));
+                if (meshBoost && refused && refused->packet->to == getFrom(p))
+                    meshBoost->onSendRefused(refused->packet, c->error_reason);
+#endif
                 stopRetransmission(p->to, nakId);
             }
 #if !MESHTASTIC_EXCLUDE_MESHBOOST
             if (meshBoost)
-                meshBoost->onAckOrNak(p, ackId, nakId);
+                meshBoost->onAckOrNak(p, ackId, nakId, c ? c->error_reason : meshtastic_Routing_Error_NONE);
 #endif
         }
     }

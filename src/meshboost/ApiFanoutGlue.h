@@ -1,4 +1,5 @@
 #pragma once
+#include "meshboost/ClientLine.h"
 #include "meshboost/MeshBoost.h"
 
 #if !MESHTASTIC_EXCLUDE_MESHBOOST
@@ -36,8 +37,8 @@ bool fanoutWants(PhoneAPI *client, const meshtastic_MeshPacket &p);
 // back to MeshService::sendToPhone().
 bool fanoutDeliverMeshBoostReply(meshtastic_MeshPacket *p);
 
-// API clients receiving packets right now, and how many of those are on Bluetooth.
-void fanoutCountClients(uint8_t *total, uint8_t *bluetooth);
+// API clients receiving packets right now.
+ClientCounts fanoutCountClients();
 
 // The next copy another client shared with `client`, or nullptr. Release it to packetPool / queueStatusPool.
 meshtastic_MeshPacket *fanoutTakePacket(PhoneAPI *client);
