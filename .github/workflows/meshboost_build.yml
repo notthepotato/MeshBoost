@@ -87,8 +87,9 @@ jobs:
           key: simulated-mesh-${{ github.sha }}
           restore-keys: simulated-mesh-
 
+      # With ASan, so that a memory error anywhere in a node fails the run
       - name: Build the Linux node
-        run: pio run -e native
+        run: pio run -e coverage
 
       - name: Save compiled objects
         if: always()
@@ -100,7 +101,7 @@ jobs:
       - name: Message between the nodes
         run: |
           pip install meshtastic==2.7.11
-          python test/simulated_mesh/run.py .pio/build/native/meshtasticd meshtastic/meshtasticd:2.7.26
+          python test/simulated_mesh/run.py .pio/build/coverage/meshtasticd meshtastic/meshtasticd:2.7.26
 
   firmware:
     name: build-${{ matrix.env }}

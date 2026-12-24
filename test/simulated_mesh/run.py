@@ -90,7 +90,7 @@ class Node:
     def start(self):
         self.process = subprocess.Popen(
             [*self.command, "-s", "-p", str(self.port), "-h", f"02:00:00:00:{self.port >> 8:02x}:{self.port & 255:02x}"],
-            env={**os.environ, "HOME": self.home},
+            env={**os.environ, "HOME": self.home, "ASAN_OPTIONS": "detect_leaks=0"},
             cwd=self.home,
             stdout=self.log,
             stderr=subprocess.STDOUT,
@@ -99,13 +99,20 @@ class Node:
 
     def stop(self):
         self.disconnect()
-        if self.process.poll() is None:
-            self.process.send_signal(signal.SIGTERM)
+        if not self.process:
+            return
+        process, self.process = self.process, None
+        crashed = process.poll()
+        if crashed is None:
+            process.send_signal(signal.SIGTERM)
             try:
-                self.process.wait(10)
+                process.wait(10)
             except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+                process.kill()
+                process.wait()
+        with open(self.log.name, errors="replace") as log:
+            _, error, report = log.read().partition("ERROR: AddressSanitizer")
+        assert crashed is None and not error, f"{self.name} crashed (exit code {crashed}){error}{report[:8000]}"
 
     def connect(self):
         def attempt():
@@ -379,8 +386,7 @@ def main():
                 air.isolated.clear()
     finally:
         for node in nodes:
-            if node.process:
-                node.stop()
+            node.stop()
         if sys.exc_info()[0]:
             for node in nodes:
                 print_log(node, 0)
