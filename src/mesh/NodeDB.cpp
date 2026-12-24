@@ -1089,6 +1089,9 @@ bool NodeDB::factoryReset(bool eraseBleBonds)
     // first, remove the "/prefs" (this removes most prefs)
     spiLock->lock();
     rmDir("/prefs"); // this uses spilock internally...
+#if !MESHTASTIC_EXCLUDE_MESHBOOST
+    rmDir("/prefs.crashed"); // settings, and keys, that BootGuard set aside
+#endif
 
 #ifdef FSCom
     if (FSCom.exists("/static/rangetest.csv") && !FSCom.remove("/static/rangetest.csv")) {

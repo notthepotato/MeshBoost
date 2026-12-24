@@ -1,4 +1,5 @@
 #include "meshboost/MeshBoost.h"
+#include "meshboost/BootGuard.h"
 
 #if !MESHTASTIC_EXCLUDE_MESHBOOST
 
@@ -384,6 +385,11 @@ int32_t MeshBoost::runOnce()
         powerUpdatedOnce = true;
         lastPowerUpdateMs = now;
         updatePower(now);
+    }
+
+    if (!markedStable && now >= BootGuard::STABLE_AFTER_MS) {
+        markedStable = true;
+        bootGuardStable();
     }
 
     ageRestored(now);

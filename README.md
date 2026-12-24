@@ -21,6 +21,10 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 - **Unplugged computers are noticed.** Stock firmware treats a computer on USB as connected for 15 minutes after its last word, which keeps the screen on and sends its messages nowhere. On the T-Beam Supreme, MeshBoost closes the connection 30 seconds after the cable is pulled, and keeps the last 10 messages for when it is plugged back in.
 - **Runtime estimate.** Learns how fast your battery percentage drops and shows roughly how much time is left. No battery-capacity setting needed.
 
+### Recovers from a crash loop
+
+If the node crashes 5 times in a row within a minute of starting, it starts once more without its saved settings. They are kept in `/prefs.crashed`, and the node behaves like a new one: set the region again. If it still crashes 5 times, the settings weren't the cause and are put back. If it crashes while opening its storage, the storage is formatted. Unplugging it (with the battery out) starts the count over, and a factory reset also deletes the kept settings.
+
 ### Better screen and menus (OLED / BaseUI)
 
 - **Link screen.** Shows the last packet's RSSI and SNR, a live link-margin bar, the average and worst margin over the last 16 packets, and your strongest direct neighbors.
@@ -47,7 +51,7 @@ The channel is a normal Meshtastic API packet on private portnum **300**, addres
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.5.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+{"v":"1.6.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
  "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
@@ -87,7 +91,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.5.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.6.0: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default
@@ -97,8 +101,9 @@ and talks on the wrong serial pins, so nothing answers on USB.
 
 **Erase the first time.** `-t upload` doesn't erase, so it keeps the old settings
 files. MeshBoost is built on Meshtastic 2.8, which stores settings in a new
-format; coming from Meshtastic 2.7 or older (or other firmware), the node restarts
-over and over until you run `-t erase` once and upload again. After the erase, set
+format; coming from Meshtastic 2.7 or older (or other firmware), the node can restart
+over and over. Since 1.6.0 it gets out of that by itself after a few restarts (see
+*Recovers from a crash loop*), but an erase is the clean start. After the erase, set
 the region again in the Meshtastic app. Later uploads don't need the erase.
 
 In VS Code, pick the env in the PlatformIO sidebar (**tbeam-s3-core > Platform >
@@ -124,7 +129,7 @@ esptool.py --chip esp32 --baud 921600 write_flash 0x0 meshboost-tbeam-factory.bi
 The update image only replaces the app and keeps the settings files. MeshBoost
 is built on Meshtastic 2.8, which stores settings in a new format, so over
 Meshtastic 2.7 or older (or a board laid out for other firmware) it restarts
-over and over: the screen stays dark or shows static, and nothing answers on
+over and over (before 1.6.0, until you erase it): the screen stays dark or shows static, and nothing answers on
 USB. Do the full install there, then set the region again. If the board doesn't answer esptool, hold
 **BOOT**, press and release **RST**, then let go of **BOOT** to put it in
 download mode.
@@ -159,6 +164,7 @@ On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboo
 | `src/graphics/draw/MeshBoostRenderer.cpp` | Link and Battery screens |
 | `test/test_outbox_router` | The outbox inside the real router (`pio test -e coverage -f test_outbox_router`, Linux) |
 | `test/test_two_api_clients` | A phone and a computer connected at once, through the real API code |
+| `test/simulated_mesh/run.py` | Whole nodes on simulated radios, one of them the official 2.7.26 release: messages, the outbox, restarts, and an upgrade from 2.7 settings |
 | `test/test_meshboost_*` | Unity suites; CI runs them on the host with `test/meshboost_host/run.sh <Unity checkout>` |
 
 Hooks into upstream code are small and marked with `MESHTASTIC_EXCLUDE_MESHBOOST`. They live in `ReliableRouter.cpp`, `NextHopRouter.cpp`, `Default.cpp`, `GPSUpdateScheduling.cpp`, `Screen.cpp`, `MenuHandler.cpp` and `main.cpp`. Build with `-DMESHTASTIC_EXCLUDE_MESHBOOST=1` to get stock behavior back.

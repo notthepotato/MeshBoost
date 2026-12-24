@@ -7,7 +7,7 @@
 #define MESHTASTIC_EXCLUDE_MESHBOOST 1
 #endif
 
-#define MESHBOOST_VERSION "1.5.0"
+#define MESHBOOST_VERSION "1.6.0"
 
 namespace meshboost
 {
@@ -108,6 +108,7 @@ class MeshBoost : private concurrency::OSThread
     RuntimeEstimator runtime;
     uint32_t lastPowerUpdateMs = 0;
     bool powerUpdatedOnce = false;
+    bool markedStable = false;
 
     OutboxCore outbox;
     meshtastic_MeshPacket *packets[OutboxCore::CAPACITY] = {};

@@ -49,6 +49,7 @@
 #include "memory/MemAudit.h"
 #include "mesh/generated/meshtastic/config.pb.h"
 #include "meshUtils.h"
+#include "meshboost/BootGuard.h"
 #include "meshboost/MeshBoost.h"
 #include "modules/Modules.h"
 #ifdef MESHTASTIC_HEAP_WATERMARK_CHECK
@@ -554,7 +555,9 @@ void setup()
 
     OSThread::setup();
 
+    meshboost::bootGuardBeforeMount();
     fsInit();
+    meshboost::bootGuardAfterMount();
 
 #ifdef MESHTASTIC_ENCRYPTED_STORAGE
     EncryptedStorage::initLocked();
@@ -1215,7 +1218,7 @@ void setup()
 
 #ifndef ARCH_PORTDUINO
 
-    // Initialize Wifi
+        // Initialize Wifi
 #if HAS_WIFI
     initWifi();
 #endif

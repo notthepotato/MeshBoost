@@ -237,6 +237,7 @@ def test_official_client_connects(a, b, c, air):
     try:
         assert client.myInfo.my_node_num == a.num
         assert client.localNode.localConfig.lora.region == config_pb2.Config.LoRaConfig.RegionCode.US
+        time.sleep(1)  # let its first heartbeat out
     finally:
         client.close()
         a.connect()
@@ -257,15 +258,17 @@ def test_settings_from_the_stock_release_survive_the_upgrade(a, b, c, air):
         owner = mesh_pb2.User(long_name="Kept Name", short_name="KEPT")
         node.admin(admin_pb2.AdminMessage(set_owner=owner))
         time.sleep(5)
-        num = node.num
         node.stop()
         node.command = a.command
+        numbers = set()
         for _ in range(2):  # the first start migrates the files, the second reads what it wrote
             node.start()
             assert node.region == config_pb2.Config.LoRaConfig.RegionCode.US, node.region
-            assert (node.owner, node.num) == ("Kept Name", num), (node.owner, node.num, num)
+            assert node.owner == "Kept Name", node.owner
+            numbers.add(node.num)
             assert node.meshboost("status")["ok"] == 1
             node.stop()
+        assert len(numbers) == 1, numbers  # not the old number: 2.8 derives it from the public key
     except Exception:
         print_log(node, 0)
         raise

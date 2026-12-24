@@ -3,6 +3,7 @@
 //   - meshboost::demodFloorDb / linkMarginDb / gradeForMargin / MarginWindow in src/meshboost/LinkMargin.h
 //   - meshboost::stretchedHopLimit in src/meshboost/HopPolicy.h
 //   - meshboost::UnplugDetector in src/meshboost/UnplugDetector.h
+//   - meshboost::BootGuard in src/meshboost/BootGuard.h
 //
 // Why: the battery saver multiplies every periodic broadcast interval through
 // Default::getConfiguredOrDefaultMsScaled() and the GPS wake interval through
@@ -11,16 +12,20 @@
 // screen people aim antennas by, so the floor per spreading factor must match the modem datasheets. The
 // hop stretch decides whether a DM can reach a node more hops away than the configured hop limit. The
 // unplug detector closes the USB client's connection from SerialConsole::checkIsConnected(), on a link
-// check that is known to miss while USB is fine.
+// check that is known to miss while USB is fine. The boot guard moves the saved settings aside, or formats
+// the storage, on a node that can't get through its startup (main.cpp, around fsInit()).
 //
 // Regressions guarded: a saver that engages on USB power or with no battery, one that flaps at the
 // threshold, one that skips straight from Deep to Off on a small rebound; a runtime estimate produced
 // from a single noisy reading or before enough time has passed; a margin computed against the wrong
 // floor (LongFast is SF11, -17.5 dB); and a hop stretch that lowers a hop limit, acts on stale hop
 // counts, exceeds HOP_MAX, or overrides a deliberate hop_limit of 0; and an unplug detector that drops a
-// working connection on scattered misses, on time slept through, or while the client is still talking.
+// working connection on scattered misses, on time slept through, or while the client is still talking; and
+// a boot guard that touches the settings of a node that isn't in a crash loop (a few crashes, a crash after
+// running for a while, normal restarts, random memory after power-on), or formats after the mount worked.
 #include "TestUtil.h"
 #include "meshboost/BatterySaverPolicy.h"
+#include "meshboost/BootGuard.h"
 #include "meshboost/HopPolicy.h"
 #include "meshboost/LinkMargin.h"
 #include "meshboost/UnplugDetector.h"
@@ -244,6 +249,83 @@ void test_unplug_survives_the_clock_wrapping(void)
     TEST_ASSERT_EQUAL_UINT32(30000, waited - 250);
 }
 
+// --- boot guard ---
+
+using meshboost::BootGuard;
+using Action = meshboost::BootGuard::Action;
+
+// Starts that crash after the mount, until the guard acts; returns how many that took (0: never, within 20).
+static int crashUntil(BootGuard &g, Action expected)
+{
+    for (int i = 1; i <= 20; i++) {
+        const Action a = g.begin(true);
+        g.mounted();
+        if (a != Action::None) {
+            TEST_ASSERT_TRUE(a == expected);
+            return i;
+        }
+    }
+    return 0;
+}
+
+static BootGuard poweredOn()
+{
+    BootGuard g{0xDEADBEEF, static_cast<BootGuard::Phase>(77), static_cast<BootGuard::Tried>(77), 200};
+    TEST_ASSERT_TRUE(g.begin(true) == Action::None);
+    g.mounted();
+    return g;
+}
+
+void test_boot_guard_sets_settings_aside_then_puts_them_back_once(void)
+{
+    BootGuard g = poweredOn();
+    TEST_ASSERT_EQUAL_INT(BootGuard::CRASH_LIMIT, crashUntil(g, Action::SetSettingsAside));
+    TEST_ASSERT_EQUAL_INT(BootGuard::CRASH_LIMIT, crashUntil(g, Action::PutSettingsBack));
+    TEST_ASSERT_EQUAL_INT(0, crashUntil(g, Action::None));
+}
+
+void test_boot_guard_formats_only_when_the_mount_crashes(void)
+{
+    BootGuard g = poweredOn();
+    TEST_ASSERT_TRUE(g.begin(false) == Action::None);
+    for (int i = 1; i < BootGuard::CRASH_LIMIT; i++)
+        TEST_ASSERT_TRUE(g.begin(true) == Action::None);
+    TEST_ASSERT_TRUE(g.begin(true) == Action::FormatStorage);
+}
+
+void test_boot_guard_ignores_crashes_of_a_node_that_works(void)
+{
+    BootGuard g = poweredOn();
+    for (int i = 0; i < 20; i++) {
+        g.stable();
+        TEST_ASSERT_TRUE(g.begin(true) == Action::None);
+        g.mounted();
+    }
+}
+
+void test_boot_guard_starts_over_after_a_normal_restart(void)
+{
+    BootGuard g = poweredOn();
+    for (int round = 0; round < 5; round++) {
+        for (int i = 1; i < BootGuard::CRASH_LIMIT; i++) {
+            TEST_ASSERT_TRUE(g.begin(true) == Action::None);
+            g.mounted();
+        }
+        TEST_ASSERT_TRUE(g.begin(false) == Action::None);
+        g.mounted();
+    }
+}
+
+void test_boot_guard_keeps_the_fresh_settings_that_worked(void)
+{
+    BootGuard g = poweredOn();
+    crashUntil(g, Action::SetSettingsAside);
+    g.stable();
+    TEST_ASSERT_TRUE(g.begin(true) == Action::None);
+    g.mounted();
+    TEST_ASSERT_EQUAL_INT(BootGuard::CRASH_LIMIT, crashUntil(g, Action::SetSettingsAside));
+}
+
 void setup()
 {
     initializeTestEnvironment();
@@ -269,6 +351,11 @@ void setup()
     RUN_TEST(test_unplug_waits_while_the_client_still_talks);
     RUN_TEST(test_unplug_does_not_count_time_it_was_not_sampled);
     RUN_TEST(test_unplug_survives_the_clock_wrapping);
+    RUN_TEST(test_boot_guard_sets_settings_aside_then_puts_them_back_once);
+    RUN_TEST(test_boot_guard_formats_only_when_the_mount_crashes);
+    RUN_TEST(test_boot_guard_ignores_crashes_of_a_node_that_works);
+    RUN_TEST(test_boot_guard_starts_over_after_a_normal_restart);
+    RUN_TEST(test_boot_guard_keeps_the_fresh_settings_that_worked);
     exit(UNITY_END());
 }
 
