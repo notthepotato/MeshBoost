@@ -67,7 +67,7 @@ jobs:
           -f test_reliable_ack_matrix -f test_nexthop_routing -f test_tophone_queue
           -f test_phone_api_config_dump
 
-  # Whole nodes, MeshBoost and stock, on simulated radios, driven over the real app protocol by the official Python client.
+  # Whole nodes, MeshBoost and the official release, on simulated radios, driven over the real app protocol by the official Python client.
   simulated-mesh:
     name: Simulated mesh
     if: github.repository_owner != 'meshtastic'
@@ -87,11 +87,8 @@ jobs:
           key: simulated-mesh-${{ github.sha }}
           restore-keys: simulated-mesh-
 
-      - name: Build the Linux node, without and with MeshBoost
-        run: |
-          PLATFORMIO_BUILD_FLAGS=-DMESHTASTIC_EXCLUDE_MESHBOOST=1 pio run -e native
-          cp .pio/build/native/meshtasticd "$RUNNER_TEMP/meshtasticd-stock"
-          pio run -e native
+      - name: Build the Linux node
+        run: pio run -e native
 
       - name: Save compiled objects
         if: always()
@@ -103,7 +100,7 @@ jobs:
       - name: Message between the nodes
         run: |
           pip install meshtastic==2.7.11
-          python test/simulated_mesh/run.py .pio/build/native/meshtasticd "$RUNNER_TEMP/meshtasticd-stock"
+          python test/simulated_mesh/run.py .pio/build/native/meshtasticd meshtastic/meshtasticd:2.7.26
 
   firmware:
     name: build-${{ matrix.env }}

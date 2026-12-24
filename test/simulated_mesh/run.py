@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Runs whole MeshBoost nodes (the Linux build with its simulated radio) and messages between them as an app would.
 
-Usage: test/simulated_mesh/run.py <meshtasticd> <stock meshtasticd> [test name...]   (needs: pip install meshtastic)
+Usage: test/simulated_mesh/run.py <meshtasticd> <stock image> [test name...]
+Needs docker and `pip install meshtastic`.
 
-Nodes a and c run the first binary. Node b, which a writes to, runs the second: a build with
-MESHTASTIC_EXCLUDE_MESHBOOST=1, so that every message also proves MeshBoost works with stock firmware.
+Nodes a and c run the given MeshBoost binary. Node b, which a writes to, runs an official Meshtastic release from
+a docker image such as meshtastic/meshtasticd:2.7.26, so every message also proves that the two work together.
 
 Each node has one app connected over TCP. The simulated radio hands every transmission to that app as a
 SIMULATOR_APP packet; Air carries it to the other nodes, so a test can put nodes out of range of each other.
@@ -67,11 +68,20 @@ class Air:
             node.send(copy)
 
 
+def in_docker(image, home):
+    """The command line up to and including meshtasticd, for a node that keeps its files in `home`."""
+    user = f"{os.getuid()}:{os.getgid()}"
+    options = ["--rm", "--init", "--network", "host", "--user", user, "-v", f"{home}:{home}", "-w", home, "-e", f"HOME={home}"]
+    return ["docker", "run", *options, image, "meshtasticd"]
+
+
 class Node:
-    def __init__(self, binary, air, name, port, home):
-        self.binary, self.air, self.name, self.port, self.home = binary, air, name, port, home
+    def __init__(self, command, air, name, port, home):
+        self.command, self.air, self.name, self.port, self.home = command, air, name, port, home
         self.packets = []  # what the app received, without the simulated radio's own traffic
         self.num = 0
+        self.region = 0
+        self.owner = ""
         self.last_text = 0
         self.process = self.sock = None
         self.log = open(os.path.join(home, "node.log"), "ab")
@@ -79,7 +89,7 @@ class Node:
 
     def start(self):
         self.process = subprocess.Popen(
-            [self.binary, "-s", "-p", str(self.port), "-h", f"02:00:00:00:{self.port >> 8:02x}:{self.port & 255:02x}"],
+            [*self.command, "-s", "-p", str(self.port), "-h", f"02:00:00:00:{self.port >> 8:02x}:{self.port & 255:02x}"],
             env={**os.environ, "HOME": self.home},
             cwd=self.home,
             stdout=self.log,
@@ -143,6 +153,11 @@ class Node:
     def _handle(self, msg):
         if msg.HasField("my_info"):
             self.num = msg.my_info.my_node_num
+        elif msg.HasField("config"):
+            if msg.config.HasField("lora"):
+                self.region = msg.config.lora.region
+        elif msg.HasField("node_info") and msg.node_info.num == self.num:
+            self.owner = msg.node_info.user.long_name
         elif msg.config_complete_id == 42:
             self.configured.set()
         elif msg.HasField("packet"):
@@ -233,10 +248,29 @@ def test_status_channel_answers(a, b, c, air):
     assert a.meshboost("nonsense")["ok"] == 0
 
 
-def test_stock_node_has_no_status_channel(a, b, c, air):
-    request = b.send_data(b.num, MESHBOOST_PORT, b"status")
-    time.sleep(3)
-    assert not [p for p in b.packets if p.decoded.portnum == MESHBOOST_PORT and p.decoded.request_id == request]
+def test_settings_from_the_stock_release_survive_the_upgrade(a, b, c, air):
+    home = tempfile.mkdtemp(prefix="upgrade-", dir=os.path.dirname(a.home))
+    node = Node(in_docker(sys.argv[2], home), Air(), "upgraded", 4510, home)
+    node.start()
+    try:
+        node.set_region()
+        owner = mesh_pb2.User(long_name="Kept Name", short_name="KEPT")
+        node.admin(admin_pb2.AdminMessage(set_owner=owner))
+        time.sleep(5)
+        num = node.num
+        node.stop()
+        node.command = a.command
+        for _ in range(2):  # the first start migrates the files, the second reads what it wrote
+            node.start()
+            assert node.region == config_pb2.Config.LoRaConfig.RegionCode.US, node.region
+            assert (node.owner, node.num) == ("Kept Name", num), (node.owner, node.num, num)
+            assert node.meshboost("status")["ok"] == 1
+            node.stop()
+    except Exception:
+        print_log(node, 0)
+        raise
+    finally:
+        node.stop()
 
 
 def test_message_is_delivered(a, b, c, air):
@@ -284,7 +318,7 @@ def test_held_message_survives_a_restart(a, b, c, air):
 TESTS = [
     test_official_client_connects,
     test_status_channel_answers,
-    test_stock_node_has_no_status_channel,
+    test_settings_from_the_stock_release_survive_the_upgrade,
     test_message_is_delivered,
     test_held_message_survives_a_restart,
     test_held_messages_arrive_in_order_when_the_node_is_back,
@@ -300,7 +334,7 @@ def print_log(node, start):
 
 
 def main():
-    meshboost, stock = (os.path.abspath(path) for path in sys.argv[1:3])
+    meshboost, stock = os.path.abspath(sys.argv[1]), sys.argv[2]
     wanted = sys.argv[3:]
     air = Air()
     root = tempfile.mkdtemp(prefix="simulated-mesh-")
@@ -311,7 +345,8 @@ def main():
         for i, name in enumerate(("a", "b", "c")):
             home = os.path.join(root, name)
             os.mkdir(home)
-            node = Node(stock if name == "b" else meshboost, air, name, 4501 + i, home)
+            command = in_docker(stock, home) if name == "b" else [meshboost]
+            node = Node(command, air, name, 4501 + i, home)
             nodes.append(node)
             node.start()
             node.set_region()
