@@ -153,6 +153,7 @@ On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboo
 | `src/meshboost/ApiProtocol.h` | Port-300 command parser and status JSON (pure, unit-tested) |
 | `src/meshboost/MeshBoostModule.{h,cpp}` | Answers the connected app on port 300 |
 | `src/graphics/draw/MeshBoostRenderer.cpp` | Link and Battery screens |
+| `test/test_outbox_router` | The outbox inside the real router (`pio test -e coverage -f test_outbox_router`, Linux) |
 | `test/test_meshboost_*` | Unity suites; CI runs them on the host with `test/meshboost_host/run.sh <Unity checkout>` |
 
 Hooks into upstream code are small and marked with `MESHTASTIC_EXCLUDE_MESHBOOST`. They live in `ReliableRouter.cpp`, `NextHopRouter.cpp`, `Default.cpp`, `GPSUpdateScheduling.cpp`, `Screen.cpp`, `MenuHandler.cpp` and `main.cpp`. Build with `-DMESHTASTIC_EXCLUDE_MESHBOOST=1` to get stock behavior back.

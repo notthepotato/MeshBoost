@@ -30,6 +30,31 @@ jobs:
       - name: Run MeshBoost suites
         run: bash test/meshboost_host/run.sh "$RUNNER_TEMP/unity"
 
+  # The DM outbox in the real router, and the upstream router suites its hooks could break (Linux build with ASan).
+  router-tests:
+    name: Router tests
+    if: github.repository_owner != 'meshtastic'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-native-test
+
+      - name: Cache compiled objects
+        uses: actions/cache@v5
+        with:
+          path: ~/.ccache
+          key: router-tests-${{ github.sha }}
+          restore-keys: router-tests-
+
+      - name: Run router suites
+        run: >
+          pio test -e coverage
+          -f test_outbox_router -f test_reliable_ack_matrix -f test_nexthop_routing -f test_tophone_queue
+
   firmware:
     name: build-${{ matrix.env }}
     if: github.repository_owner != 'meshtastic'
@@ -66,7 +91,7 @@ jobs:
 
   publish:
     name: Publish firmware-latest release
-    needs: [unit-tests, firmware]
+    needs: [unit-tests, router-tests, firmware]
     if: github.repository_owner != 'meshtastic' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
