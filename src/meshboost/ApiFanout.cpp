@@ -28,11 +28,27 @@ concurrency::Lock *fanoutLock()
 PhoneAPI *clients[MAX_CLIENTS] = {};
 bool usesMeshBoost[MAX_CLIENTS] = {}; // has sent on the MeshBoost status channel (the cyberdeck does, the phone app doesn't)
 FanoutHub<meshtastic_MeshPacket, MAX_CLIENTS, DEPTH> packetHub;
+AwayBacklog<meshtastic_MeshPacket, 2, 10> backlog; // Bluetooth, everything else
 FanoutHub<meshtastic_QueueStatus, MAX_CLIENTS, DEPTH> statusHub;
 
 bool isMeshBoostReply(const meshtastic_MeshPacket &p)
 {
     return p.which_payload_variant == meshtastic_MeshPacket_decoded_tag && p.decoded.portnum == API_PORTNUM;
+}
+
+// What a user would miss: messages, and what became of the ones they sent.
+bool isWorthKeeping(const meshtastic_MeshPacket &p)
+{
+    if (p.which_payload_variant != meshtastic_MeshPacket_decoded_tag)
+        return false;
+    return IS_ONE_OF(p.decoded.portnum, meshtastic_PortNum_TEXT_MESSAGE_APP, meshtastic_PortNum_TEXT_MESSAGE_COMPRESSED_APP,
+                     meshtastic_PortNum_ALERT_APP, meshtastic_PortNum_WAYPOINT_APP, meshtastic_PortNum_DETECTION_SENSOR_APP) ||
+           (p.decoded.portnum == meshtastic_PortNum_ROUTING_APP && p.decoded.request_id != 0);
+}
+
+uint8_t kindOf(const PhoneAPI *client)
+{
+    return client->meshBoostLink() == ClientLink::Bluetooth ? 0 : 1;
 }
 
 int indexOf(const PhoneAPI *client)
@@ -76,6 +92,23 @@ void releaseStatus(meshtastic_QueueStatus *s)
     queueStatusPool.release(s);
 }
 
+// `source` took `p` from the shared queue: keep a copy for apps that connect another way and are away right now.
+// Caller holds fanoutLock().
+void keepForAway(const PhoneAPI *source, const meshtastic_MeshPacket &p)
+{
+    if (!isWorthKeeping(p))
+        return;
+    const uint8_t kind = 1 - kindOf(source);
+    bool reading = false;
+    for (PhoneAPI *c : clients)
+        reading |= c && kindOf(c) == kind && c->isSendingPackets();
+    if (!backlog.wants(kind, reading))
+        return;
+    if (meshtastic_MeshPacket *copy = copyPacket(p))
+        if (meshtastic_MeshPacket *evicted = backlog.keep(kind, copy))
+            releasePacket(evicted);
+}
+
 // Tell each target its copy is waiting (a Bluetooth phone only reads when notified). Called without the lock held.
 void wake(const void *const *targets, size_t n)
 {
@@ -114,7 +147,13 @@ void fanoutUnregister(PhoneAPI *client)
 void fanoutDrop(PhoneAPI *client)
 {
     concurrency::LockGuard g(fanoutLock());
-    packetHub.drop(client, releasePacket);
+    // Messages it was sent but had not read yet wait for its return.
+    const uint8_t kind = kindOf(client);
+    packetHub.drop(client, [kind](meshtastic_MeshPacket *p) {
+        meshtastic_MeshPacket *unwanted = isWorthKeeping(*p) ? backlog.keep(kind, p) : p;
+        if (unwanted)
+            releasePacket(unwanted);
+    });
     statusHub.drop(client, releaseStatus);
     const int i = indexOf(client);
     if (i >= 0)
@@ -176,6 +215,7 @@ void fanoutSharePacket(PhoneAPI *source, const meshtastic_MeshPacket &p)
     size_t n;
     {
         concurrency::LockGuard g(fanoutLock());
+        keepForAway(source, p);
         n = receivingClients(source, isMeshBoostReply(p), targets);
         if (!n || !packetHub.share(source, p, targets, n, copyPacket, releasePacket))
             return;
@@ -225,6 +265,10 @@ ClientCounts fanoutCountClients()
 meshtastic_MeshPacket *fanoutTakePacket(PhoneAPI *client)
 {
     concurrency::LockGuard g(fanoutLock());
+    const uint8_t kind = kindOf(client);
+    backlog.noteReading(kind);
+    if (meshtastic_MeshPacket *kept = backlog.take(kind))
+        return kept;
     return packetHub.take(client);
 }
 

@@ -7,7 +7,7 @@
 #define MESHTASTIC_EXCLUDE_MESHBOOST 1
 #endif
 
-#define MESHBOOST_VERSION "1.3.0"
+#define MESHBOOST_VERSION "1.4.0"
 
 namespace meshboost
 {

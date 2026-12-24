@@ -158,6 +158,26 @@ void test_clients_beyond_capacity_are_skipped_not_mixed_up(void)
     TEST_ASSERT_EQUAL_INT(0, liveCopies);
 }
 
+// With the cyberdeck reading, a phone that stepped away used to miss every message until it came back.
+void test_backlog_keeps_only_for_a_known_kind_that_is_away(void)
+{
+    meshboost::AwayBacklog<int, 2, 3> b;
+    int items[5];
+    TEST_ASSERT_FALSE(b.wants(0, false)); // no app has ever connected this way
+    b.noteReading(0);
+    TEST_ASSERT_TRUE(b.wants(0, false));
+    TEST_ASSERT_FALSE(b.wants(0, true));
+    TEST_ASSERT_FALSE(b.wants(1, false));
+    for (int i = 0; i < 3; i++)
+        TEST_ASSERT_NULL(b.keep(0, &items[i]));
+    TEST_ASSERT_EQUAL_PTR(&items[0], b.keep(0, &items[3])); // full: the oldest goes, back to the caller
+    TEST_ASSERT_NULL(b.take(1));
+    TEST_ASSERT_EQUAL_PTR(&items[1], b.take(0));
+    TEST_ASSERT_EQUAL_PTR(&items[2], b.take(0));
+    TEST_ASSERT_EQUAL_PTR(&items[3], b.take(0));
+    TEST_ASSERT_NULL(b.take(0));
+}
+
 // The Battery screen's "Apps" line (src/meshboost/ClientLine.h). A 128 px OLED fits about 21 characters, and a
 // line cut short must still be a valid string.
 void test_client_line_lists_each_kind_of_connection(void)
@@ -191,6 +211,7 @@ void setup()
     RUN_TEST(test_slow_client_keeps_only_the_newest_and_nothing_leaks);
     RUN_TEST(test_failed_copy_is_skipped);
     RUN_TEST(test_clients_beyond_capacity_are_skipped_not_mixed_up);
+    RUN_TEST(test_backlog_keeps_only_for_a_known_kind_that_is_away);
     RUN_TEST(test_client_line_lists_each_kind_of_connection);
     exit(UNITY_END());
 }

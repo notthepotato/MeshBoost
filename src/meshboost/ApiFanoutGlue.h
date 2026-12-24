@@ -15,7 +15,7 @@ namespace meshboost
 {
 void fanoutRegister(PhoneAPI *client);
 void fanoutUnregister(PhoneAPI *client);
-// The connection closed: release whatever was still queued for it.
+// The connection closed: messages still queued for it are kept for its return, the rest is released.
 void fanoutDrop(PhoneAPI *client);
 
 // `source` took this from the shared queue; copy it to the other clients that are receiving packets.

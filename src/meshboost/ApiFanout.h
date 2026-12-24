@@ -43,6 +43,28 @@ template <typename T, uint8_t N> class FanoutRing
     uint8_t count = 0;
 };
 
+// With one app connected, it takes every packet from the shared queue, so nothing is left there for an app that has
+// only stepped away (a phone out of Bluetooth range). The backlog keeps copies for it, per way of connecting, until
+// it is back. Only for ways an app has connected before: otherwise the copies would wait for nobody.
+template <typename T, uint8_t KINDS, uint8_t DEPTH> class AwayBacklog
+{
+  public:
+    // An app connected this way is reading packets.
+    void noteReading(uint8_t kind) { seen[kind] = true; }
+
+    bool wants(uint8_t kind, bool anyReadingNow) const { return seen[kind] && !anyReadingNow; }
+
+    // Takes ownership of `item`. Returns the item it pushed out (for the caller to release), or nullptr.
+    T *keep(uint8_t kind, T *item) { return rings[kind].push(item); }
+
+    // The oldest item kept for this kind, or nullptr. The caller owns it.
+    T *take(uint8_t kind) { return rings[kind].pop(); }
+
+  private:
+    FanoutRing<T, DEPTH> rings[KINDS];
+    bool seen[KINDS] = {};
+};
+
 // The firmware has one shared queue of FromRadio packets for all API clients, so with the phone app on
 // Bluetooth and a computer on USB connected at once, each packet reaches whichever client polls first.
 // The hub keeps, per client, copies of what the other clients took, so every client sees all traffic.
