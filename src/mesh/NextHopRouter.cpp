@@ -497,6 +497,7 @@ int32_t NextHopRouter::doRetransmissions()
     // for(auto el: pending) {
     for (auto it = pending.begin(), nextIt = it; it != pending.end(); it = nextIt) {
         ++nextIt; // we use this odd pattern because we might be deleting it...
+        const GlobalPacketId key = it->first;
         auto &p = it->second;
 
         bool stillValid = true; // assume we'll keep this record around
@@ -518,8 +519,8 @@ int32_t NextHopRouter::doRetransmissions()
                               p.packet->id);
                     sendAckNak(meshtastic_Routing_Error_MAX_RETRANSMIT, getFrom(p.packet), p.packet->id, p.packet->channel);
                 }
-                // Note: we don't stop retransmission here, instead the Nak packet gets processed in sniffReceived
-                stopRetransmission(it->first);
+                // For our own packet the Nak has usually been through sniffReceived() by now, which erased this entry
+                stopRetransmission(key);
                 stillValid = false; // just deleted it
             } else {
                 LOG_DEBUG("Send retransmission fr=0x%08x,to=0x%08x,id=0x%08x, tries left=%d", p.packet->from, p.packet->to,
