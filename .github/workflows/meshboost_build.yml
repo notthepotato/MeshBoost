@@ -67,6 +67,43 @@ jobs:
           -f test_reliable_ack_matrix -f test_nexthop_routing -f test_tophone_queue
           -f test_phone_api_config_dump
 
+  # Two whole MeshBoost nodes on simulated radios, driven over the real app protocol by the official Python client.
+  simulated-mesh:
+    name: Simulated mesh
+    if: github.repository_owner != 'meshtastic'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-native-test
+
+      - name: Restore compiled objects
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.ccache
+          key: simulated-mesh-${{ github.sha }}
+          restore-keys: simulated-mesh-
+
+      - name: Build the Linux node
+        run: pio run -e native
+
+      - name: Save compiled objects
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.ccache
+          key: simulated-mesh-${{ github.sha }}
+
+      - name: Upload the Linux node
+        uses: actions/upload-artifact@v7
+        with:
+          name: simulated-mesh-node
+          if-no-files-found: error
+          path: .pio/build/native/meshtasticd
+
   firmware:
     name: build-${{ matrix.env }}
     if: github.repository_owner != 'meshtastic'
