@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Runs whole MeshBoost nodes (the Linux build with its simulated radio) and messages between them as an app would.
 
-Usage: test/simulated_mesh/run.py <path to meshtasticd>      (needs: pip install meshtastic)
+Usage: test/simulated_mesh/run.py <meshtasticd> <stock meshtasticd> [test name...]   (needs: pip install meshtastic)
+
+Nodes a and c run the first binary. Node b, which a writes to, runs the second: a build with
+MESHTASTIC_EXCLUDE_MESHBOOST=1, so that every message also proves MeshBoost works with stock firmware.
 
 Each node has one app connected over TCP. The simulated radio hands every transmission to that app as a
 SIMULATOR_APP packet; Air carries it to the other nodes, so a test can put nodes out of range of each other.
@@ -230,6 +233,12 @@ def test_status_channel_answers(a, b, c, air):
     assert a.meshboost("nonsense")["ok"] == 0
 
 
+def test_stock_node_has_no_status_channel(a, b, c, air):
+    request = b.send_data(b.num, MESHBOOST_PORT, b"status")
+    time.sleep(3)
+    assert not [p for p in b.packets if p.decoded.portnum == MESHBOOST_PORT and p.decoded.request_id == request]
+
+
 def test_message_is_delivered(a, b, c, air):
     sent = a.say(b.num, "hello there")
     wait_for("the message", lambda: "hello there" in b.texts(), 30)
@@ -275,6 +284,7 @@ def test_held_message_survives_a_restart(a, b, c, air):
 TESTS = [
     test_official_client_connects,
     test_status_channel_answers,
+    test_stock_node_has_no_status_channel,
     test_message_is_delivered,
     test_held_message_survives_a_restart,
     test_held_messages_arrive_in_order_when_the_node_is_back,
@@ -290,8 +300,8 @@ def print_log(node, start):
 
 
 def main():
-    binary = os.path.abspath(sys.argv[1])
-    wanted = sys.argv[2:]
+    meshboost, stock = (os.path.abspath(path) for path in sys.argv[1:3])
+    wanted = sys.argv[3:]
     air = Air()
     root = tempfile.mkdtemp(prefix="simulated-mesh-")
     print("node logs are under", root)
@@ -301,7 +311,7 @@ def main():
         for i, name in enumerate(("a", "b", "c")):
             home = os.path.join(root, name)
             os.mkdir(home)
-            node = Node(binary, air, name, 4501 + i, home)
+            node = Node(stock if name == "b" else meshboost, air, name, 4501 + i, home)
             nodes.append(node)
             node.start()
             node.set_region()
