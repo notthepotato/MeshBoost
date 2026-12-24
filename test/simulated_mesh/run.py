@@ -36,7 +36,7 @@ def wait_for(what, check, timeout):
         if result:
             return result
         time.sleep(0.1)
-    raise AssertionError(f"timed out after {timeout} s waiting for {what}")
+    raise AssertionError(f"timed out after {timeout} s waiting for {what}, last saw {result}")
 
 
 class Air:
@@ -199,6 +199,10 @@ def delivered(node, packet_id, dest):
     return lambda: (dest.num, mesh_pb2.Routing.Error.NONE) in node.receipts(packet_id)
 
 
+def outbox_holds(node, count):
+    return lambda: node.meshboost("status")["ob"] == [1, count]
+
+
 def failed(node, packet_id):
     return lambda: any(error != mesh_pb2.Routing.Error.NONE for _, error in node.receipts(packet_id))
 
@@ -230,13 +234,13 @@ def test_held_message_arrives_when_the_node_is_back(a, b, air):
     air.link(a, b, False)
     sent = a.say(b.num, "are you around?")
     wait_for("the send to fail", failed(a, sent), 60)
-    wait_for("the outbox to hold it", lambda: a.meshboost("status")["ob"] == [1, 1], 10)
+    wait_for("the outbox to hold it", outbox_holds(a, 1), 10)
     assert a.meshboost("outbox list")["obl"][0][0] == b.num
     air.link(a, b, True)
     b.say(BROADCAST, "back in range")
     wait_for("the held message", lambda: "are you around?" in b.texts(), 120)
     wait_for("its receipt", delivered(a, sent, b), 30)
-    wait_for("the outbox to empty", lambda: a.meshboost("status")["ob"] == [1, 0], 10)
+    wait_for("the outbox to empty", outbox_holds(a, 0), 10)
     time.sleep(10)
     assert b.texts().count("are you around?") == 1, b.texts()
 
@@ -265,6 +269,14 @@ TESTS = [
 ]
 
 
+def print_log(node, start):
+    with open(node.log.name, "rb") as log:
+        log.seek(start)
+        lines = log.read().decode(errors="replace").splitlines()
+    print(f"--- node {node.name}")
+    print("\n".join(line for line in lines if "Send config" not in line and "Send module config" not in line), flush=True)
+
+
 def main():
     binary = os.path.abspath(sys.argv[1])
     wanted = sys.argv[2:]
@@ -291,24 +303,25 @@ def main():
             if wanted and test.__name__ not in wanted:
                 continue
             started = time.monotonic()
+            marks = [os.path.getsize(node.log.name) for node in nodes]
             try:
                 test(a, b, air)
                 print(f"PASS {test.__name__} ({time.monotonic() - started:.0f} s)", flush=True)
             except Exception:
                 failures += 1
                 print(f"FAIL {test.__name__}", flush=True)
-                traceback.print_exc()
+                traceback.print_exc(file=sys.stdout)
+                for node, mark in zip(nodes, marks):
+                    print_log(node, mark)
             finally:
                 air.link(a, b, True)
     finally:
         for node in nodes:
             if node.process:
                 node.stop()
-        if failures or sys.exc_info()[0]:
+        if sys.exc_info()[0]:
             for node in nodes:
-                print(f"--- last lines of node {node.name}")
-                with open(os.path.join(node.home, "node.log"), errors="replace") as log:
-                    print("".join(log.readlines()[-150:]))
+                print_log(node, 0)
     return 1 if failures else 0
 
 
