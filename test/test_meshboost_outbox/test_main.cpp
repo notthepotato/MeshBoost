@@ -290,6 +290,27 @@ void test_find_other_skips_the_redelivery_itself(void)
     TEST_ASSERT_EQUAL_INT(b, ob.findOther(kDest, 0x2000, 0));
 }
 
+// Freeing an attempt that is under way would make its failure look like a new message to hold.
+void test_retired_message_finishes_its_attempt_and_goes_no_further(void)
+{
+    OutboxCore ob;
+    int got = -1;
+    const int slot = stashOne(ob, kDest, kOrigId, 0);
+    TEST_ASSERT_TRUE(ob.retire(slot));
+    TEST_ASSERT_FALSE(ob.owns(kOrigId));
+
+    stashOne(ob, kDest, kOrigId, 0);
+    hear(ob, kDest, 0);
+    ob.markSent(slot, 0x2000, kMin);
+    TEST_ASSERT_FALSE(ob.retire(slot));
+    TEST_ASSERT_TRUE(ob.onLiveFailed(0x2000, kMin, &got) == OutboxCore::FailResult::GaveUp);
+
+    bool evicted;
+    ob.stashRelayed(kDest, kOrigId, 0, &evicted);
+    TEST_ASSERT_FALSE(ob.retire(slot));
+    TEST_ASSERT_EQUAL_INT(slot, ob.expire(OutboxCore::CONFIRM_WAIT_MS));
+}
+
 // A message a relay already has is the least loss.
 void test_full_outbox_evicts_a_relayed_message_first(void)
 {
@@ -401,6 +422,7 @@ void setup()
     RUN_TEST(test_refusal_is_retried_or_dropped_by_reason);
     RUN_TEST(test_redelivery_the_router_dropped_silently_is_retried);
     RUN_TEST(test_find_other_skips_the_redelivery_itself);
+    RUN_TEST(test_retired_message_finishes_its_attempt_and_goes_no_further);
     RUN_TEST(test_full_outbox_evicts_a_relayed_message_first);
     RUN_TEST(test_failure_of_an_unknown_packet_is_not_ours);
     RUN_TEST(test_failed_redelivery_waits_for_the_next_hearing);

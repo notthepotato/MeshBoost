@@ -204,8 +204,8 @@ void MeshBoost::dropResent(const meshtastic_MeshPacket *p)
             memcmp(held->decoded.payload.bytes, p->decoded.payload.bytes, p->decoded.payload.size) != 0)
             continue;
         LOG_INFO("MeshBoost: DM 0x%08x was sent again as 0x%08x, dropping the held copy", outbox.at(i).origId, p->id);
-        outbox.release(i);
-        freePacket(i);
+        if (outbox.retire(i))
+            freePacket(i);
     }
 }
 

@@ -269,6 +269,19 @@ class OutboxCore
         return -1;
     }
 
+    // The message was replaced. An attempt that is under way still reports its result, but is the last one.
+    // Returns true when the slot is now free and its packet copy can be released.
+    bool retire(int slot)
+    {
+        Entry &e = entries[slot];
+        if (e.state == State::InFlight || e.state == State::HandedOff) {
+            e.rounds = MAX_ROUNDS;
+            return false;
+        }
+        e = Entry();
+        return true;
+    }
+
     // Messages still waiting on a delivery (not counting ones a relay has just taken on).
     uint8_t waiting() const
     {
