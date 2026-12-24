@@ -17,6 +17,7 @@ enum class ApiCommand : uint8_t {
     OutboxOn,
     OutboxOff,
     OutboxClear,
+    OutboxList,
     HopsOn,
     HopsOff,
     Unknown,
@@ -48,6 +49,7 @@ inline ApiCommand parseApiCommand(const uint8_t *payload, size_t len)
         {"outbox on", ApiCommand::OutboxOn},
         {"outbox off", ApiCommand::OutboxOff},
         {"outbox clear", ApiCommand::OutboxClear},
+        {"outbox list", ApiCommand::OutboxList},
         {"hops on", ApiCommand::HopsOn},
         {"hops off", ApiCommand::HopsOff},
     };
@@ -106,6 +108,32 @@ inline size_t formatApiStatus(char *out, size_t cap, const char *version, const 
                            (double)s.marginDb, (double)s.avgMarginDb, (double)s.minMarginDb, s.samples, s.sf,
                            (unsigned long)s.ageSecs, (unsigned long)s.lastFrom, s.lastHops, s.clients, s.bleClients);
     return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
+}
+
+// One held DM. State: 0 waiting for the destination, 1 on the air, 2 relayed and waiting for confirmation.
+struct ApiOutboxItem {
+    uint32_t dest = 0;
+    uint16_t ageMinutes = 0;
+    uint8_t rounds = 0;
+    uint8_t state = 0;
+};
+
+// Reply to "outbox list", oldest message first: "obl": [[dest, ageMinutes, rounds, state], ...]
+// Returns the length written, or 0 if it did not fit.
+inline size_t formatApiOutbox(char *out, size_t cap, const char *version, const ApiOutboxItem *items, uint8_t count)
+{
+    int n = snprintf(out, cap, "{\"v\":\"%s\",\"ok\":1,\"obl\":[", version);
+    size_t len = n > 0 ? n : cap;
+    for (uint8_t i = 0; i < count && len < cap; i++) {
+        n = snprintf(out + len, cap - len, "%s[%lu,%u,%u,%u]", i ? "," : "", (unsigned long)items[i].dest, items[i].ageMinutes,
+                     items[i].rounds, items[i].state);
+        len += n > 0 ? n : cap;
+    }
+    if (len < cap) {
+        n = snprintf(out + len, cap - len, "]}");
+        len += n > 0 ? n : cap;
+    }
+    return len < cap ? len : 0;
 }
 
 } // namespace meshboost

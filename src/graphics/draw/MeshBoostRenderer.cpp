@@ -58,6 +58,26 @@ void formatDuration(char *buf, size_t len, uint32_t minutes)
         snprintf(buf, len, "%luh %02lum", (unsigned long)(minutes / 60), (unsigned long)(minutes % 60));
 }
 
+// "Outbox: 2 for ABCD", or how many are waiting when they are for different nodes.
+void formatOutboxLine(char *buf, size_t len)
+{
+    meshboost::ApiOutboxItem items[meshboost::OutboxCore::CAPACITY];
+    const uint8_t count = meshBoost->listOutbox(items);
+    uint32_t dest = 0;
+    bool mixed = false;
+    for (uint8_t i = 0; i < count; i++) {
+        if (items[i].state == 2)
+            continue;
+        mixed |= dest && dest != items[i].dest;
+        dest = items[i].dest;
+    }
+    const meshtastic_NodeInfoLite *n = mixed ? nullptr : nodeDB->getMeshNode(dest);
+    if (n && n->short_name[0])
+        snprintf(buf, len, "Outbox: %u for %s", meshBoost->outboxWaiting(), n->short_name);
+    else
+        snprintf(buf, len, "Outbox: %u waiting", meshBoost->outboxWaiting());
+}
+
 void drawLine(OLEDDisplay *display, int16_t x, int16_t y, int line, const char *text)
 {
     display->drawString(x + BASEUI_BODY_LR_MARGIN, getTextPositions(display)[line] + y, text);
@@ -182,7 +202,7 @@ void drawBatteryFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x
         if (!st.outboxEnabled)
             snprintf(buf, sizeof(buf), "Outbox: off");
         else if (meshBoost->outboxWaiting())
-            snprintf(buf, sizeof(buf), "Outbox: %u waiting", meshBoost->outboxWaiting());
+            formatOutboxLine(buf, sizeof(buf));
         else
             snprintf(buf, sizeof(buf), "Outbox: empty");
         drawLine(display, x, y, 4, buf);

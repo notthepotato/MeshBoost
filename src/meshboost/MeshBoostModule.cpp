@@ -75,6 +75,7 @@ static bool applyCommand(ApiCommand cmd)
     case ApiCommand::HopsOff:
         meshBoost->setHopStretchEnabled(cmd == ApiCommand::HopsOn);
         return true;
+    case ApiCommand::OutboxList: // answered in handleReceived()
     case ApiCommand::Unknown:
         break;
     }
@@ -91,7 +92,7 @@ ProcessMessage MeshBoostModule::handleReceived(const meshtastic_MeshPacket &mp)
 
     const ApiCommand cmd = parseApiCommand(mp.decoded.payload.bytes, mp.decoded.payload.size);
     bool ok = true;
-    if (cmd != ApiCommand::Status) {
+    if (cmd != ApiCommand::Status && cmd != ApiCommand::OutboxList) {
         ok = applyCommand(cmd);
         LOG_INFO("MeshBoost: API command %u -> %s", static_cast<unsigned>(cmd), ok ? "ok" : "unknown");
     }
@@ -103,9 +104,15 @@ ProcessMessage MeshBoostModule::handleReceived(const meshtastic_MeshPacket &mp)
         return ProcessMessage::STOP;
     reply->to = nodeDB->getNodeNum();
     reply->decoded.request_id = mp.id;
-    const size_t n = formatApiStatus(reinterpret_cast<char *>(reply->decoded.payload.bytes), sizeof(reply->decoded.payload.bytes),
-                                     MESHBOOST_VERSION, status);
-    reply->decoded.payload.size = n;
+    char *out = reinterpret_cast<char *>(reply->decoded.payload.bytes);
+    constexpr size_t cap = sizeof(reply->decoded.payload.bytes);
+    if (cmd == ApiCommand::OutboxList) {
+        ApiOutboxItem items[OutboxCore::CAPACITY];
+        const uint8_t count = meshBoost ? meshBoost->listOutbox(items) : 0;
+        reply->decoded.payload.size = formatApiOutbox(out, cap, MESHBOOST_VERSION, items, count);
+    } else {
+        reply->decoded.payload.size = formatApiStatus(out, cap, MESHBOOST_VERSION, status);
+    }
     // Only to the clients that asked on this channel (the cyberdeck), so a phone app connected at the same
     // time isn't woken every couple of seconds for a packet it would ignore.
     if (!fanoutDeliverMeshBoostReply(reply))

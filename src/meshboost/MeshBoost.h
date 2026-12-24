@@ -7,7 +7,7 @@
 #define MESHTASTIC_EXCLUDE_MESHBOOST 1
 #endif
 
-#define MESHBOOST_VERSION "1.2.0"
+#define MESHBOOST_VERSION "1.3.0"
 
 namespace meshboost
 {
@@ -21,6 +21,7 @@ uint32_t scaleGpsIntervalMs(uint32_t ms);
 
 #include "MeshTypes.h"
 #include "concurrency/OSThread.h"
+#include "meshboost/ApiProtocol.h"
 #include "meshboost/BatterySaverPolicy.h"
 #include "meshboost/LinkMargin.h"
 #include "meshboost/OutboxCore.h"
@@ -73,6 +74,8 @@ class MeshBoost : private concurrency::OSThread
     static uint8_t currentSpreadFactor();
 
     uint8_t outboxWaiting() const { return outbox.waiting(); }
+    // Every held DM, oldest first. Returns how many.
+    uint8_t listOutbox(ApiOutboxItem out[OutboxCore::CAPACITY]) const;
     void clearOutbox();
 
     const Settings &getSettings() const { return settings; }
@@ -90,6 +93,7 @@ class MeshBoost : private concurrency::OSThread
     void saveSettings();
     void updatePower(uint32_t now);
     void sendPhoneAck(int slot);
+    void announceDelivered(uint32_t dest);
     void sendRedelivery(int slot, uint32_t now);
     void freePacket(int slot);
     void keepPacket(int slot, const meshtastic_MeshPacket *p, bool evicted);

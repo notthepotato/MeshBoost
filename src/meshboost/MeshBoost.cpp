@@ -13,6 +13,7 @@
 #include "UptimeClock.h"
 #include "airtime.h"
 #include "gps/RTC.h"
+#include "main.h"
 #include "meshUtils.h"
 #include "meshboost/HopPolicy.h"
 #include "meshboost/MeshBoostModule.h"
@@ -198,6 +199,8 @@ void MeshBoost::onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, Packe
     const uint32_t now = Time::getMillis();
     int slot = -1;
     if (ackId) {
+        // Read first: Done frees the entry. Rounds tell a held message from one confirmed at the first try.
+        const bool held = outbox.wasRedelivered(ackId);
         switch (outbox.onAck(ackId, getFrom(p), now, &slot)) {
         case OutboxCore::AckResult::Report:
             setIntervalFromNow(0);
@@ -205,6 +208,8 @@ void MeshBoost::onAckOrNak(const meshtastic_MeshPacket *p, PacketId ackId, Packe
         case OutboxCore::AckResult::Done:
             LOG_DEBUG("MeshBoost: DM 0x%08x confirmed by 0x%08x", ackId, getFrom(p));
             freePacket(slot);
+            if (held)
+                announceDelivered(getFrom(p));
             break;
         default:
             break;
@@ -231,6 +236,39 @@ void MeshBoost::dropResent(const meshtastic_MeshPacket *p)
         if (outbox.retire(i))
             freePacket(i);
     }
+}
+
+uint8_t MeshBoost::listOutbox(ApiOutboxItem out[OutboxCore::CAPACITY]) const
+{
+    int order[OutboxCore::CAPACITY];
+    const int n = outbox.listByAge(order);
+    const uint32_t now = Time::getMillis();
+    for (int i = 0; i < n; i++) {
+        const OutboxCore::Entry &e = outbox.at(order[i]);
+        out[i].dest = e.dest;
+        out[i].ageMinutes = (now - e.storedMs) / 60000;
+        out[i].rounds = e.rounds;
+        out[i].state = e.state == OutboxCore::State::InFlight ? 1 : (e.state == OutboxCore::State::HandedOff ? 2 : 0);
+    }
+    return n;
+}
+
+// The user last saw this message fail, maybe hours ago, and may not have an app connected to tell them.
+void MeshBoost::announceDelivered(uint32_t dest)
+{
+#if HAS_SCREEN
+    if (!screen)
+        return;
+    const meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(dest);
+    char text[48];
+    if (n && n->short_name[0])
+        snprintf(text, sizeof(text), "Held message\ndelivered to %s", n->short_name);
+    else
+        snprintf(text, sizeof(text), "Held message\ndelivered to %04x", static_cast<unsigned>(dest & 0xFFFF));
+    screen->showSimpleBanner(text, 3000);
+#else
+    (void)dest;
+#endif
 }
 
 uint32_t MeshBoost::minutesRemaining() const
@@ -302,6 +340,7 @@ void MeshBoost::sendPhoneAck(int slot)
                 // Reported against the id the phone knows, as the destination's own ACK would be. Straight to the
                 // phone: this ACK was never on the air, so it must not reach MQTT uplink or routing state.
                 ack->from = e.dest;
+                announceDelivered(e.dest);
                 if (service)
                     service->sendToPhone(ack);
                 else

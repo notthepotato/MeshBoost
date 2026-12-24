@@ -95,6 +95,33 @@ void test_widest_status_fits_one_payload(void)
     TEST_ASSERT_TRUE(meshboost::formatApiStatus(buf, sizeof(buf), "10.10.10", s) > 0);
 }
 
+// The longest possible list must fit: a reply that didn't would be empty.
+void test_outbox_list_layout_and_widest_case(void)
+{
+    meshboost::ApiOutboxItem items[8];
+    char buf[233];
+    TEST_ASSERT_TRUE(meshboost::parseApiCommand(reinterpret_cast<const uint8_t *>("Outbox List"), 11) == ApiCommand::OutboxList);
+    size_t n = meshboost::formatApiOutbox(buf, sizeof(buf), "1.3.0", items, 0);
+    TEST_ASSERT_EQUAL_STRING("{\"v\":\"1.3.0\",\"ok\":1,\"obl\":[]}", buf);
+    TEST_ASSERT_EQUAL_INT((int)strlen(buf), (int)n);
+    items[0].dest = 0x1234abcd;
+    items[0].ageMinutes = 75;
+    items[0].rounds = 2;
+    items[1].dest = 7;
+    items[1].state = 1;
+    meshboost::formatApiOutbox(buf, sizeof(buf), "1.3.0", items, 2);
+    TEST_ASSERT_EQUAL_STRING("{\"v\":\"1.3.0\",\"ok\":1,\"obl\":[[305441741,75,2,0],[7,0,0,1]]}", buf);
+    for (auto &i : items) {
+        i.dest = 4294967295u;
+        i.ageMinutes = 1440;
+        i.rounds = 6;
+        i.state = 2;
+    }
+    n = meshboost::formatApiOutbox(buf, sizeof(buf), "10.10.10", items, 8);
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL_INT(0, (int)meshboost::formatApiOutbox(buf, n, "10.10.10", items, 8));
+}
+
 void setup()
 {
     initializeTestEnvironment();
@@ -103,6 +130,7 @@ void setup()
     RUN_TEST(test_unknown_words_are_rejected);
     RUN_TEST(test_status_layout_is_pinned);
     RUN_TEST(test_widest_status_fits_one_payload);
+    RUN_TEST(test_outbox_list_layout_and_widest_case);
     exit(UNITY_END());
 }
 

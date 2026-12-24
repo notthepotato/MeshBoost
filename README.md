@@ -8,7 +8,7 @@ Based on Meshtastic's **2.8** development line (2.8.3 plus the upstream fixes si
 
 ### Fewer lost messages
 
-- **DM outbox.** In stock firmware, a direct message to a node that is off or out of range gives up after its retries and shows as failed. MeshBoost keeps it in a small outbox (up to 8 messages, 24 hours). The next time that node is heard on the mesh, the message goes out again automatically, up to 6 rounds. If it then gets through, your app gets the delivery ACK against the original message, so it flips from failed to delivered.
+- **DM outbox.** In stock firmware, a direct message to a node that is off or out of range gives up after its retries and shows as failed. MeshBoost keeps it in a small outbox (up to 8 messages, 24 hours). The next time that node is heard on the mesh, the message goes out again automatically, up to 6 rounds. If it then gets through, your app gets the delivery ACK against the original message, so it flips from failed to delivered, and the T-Beam's screen says so too.
   - **Relayed but never confirmed.** Stock firmware stops retrying as soon as it hears any relay repeat your message, even if it never reaches the other person. MeshBoost waits 3 minutes for the destination's own ACK, and otherwise sends it again when that node is heard (at most twice more).
   - **Spaced rounds.** The wait after each failed round grows from 1 minute to an hour, so a weak link can't use up every round in minutes. If the node sends something to you, the wait drops back to 1 minute.
   - **In order.** Several messages to one node go out oldest first, one at a time.
@@ -41,12 +41,12 @@ Plug the T-Beam into a computer by USB (or reach it over Wi-Fi) and MeshBoost's 
 
 The channel is a normal Meshtastic API packet on private portnum **300**, addressed to the node's own number. Only the locally connected client is answered; nothing on this port is ever sent over the air. Send one of these ASCII commands as the payload:
 
-`status` · `saver on` · `saver off` · `outbox on` · `outbox off` · `outbox clear` · `hops on` · `hops off`
+`status` · `saver on` · `saver off` · `outbox on` · `outbox off` · `outbox clear` · `outbox list` (1.3.0+) · `hops on` · `hops off`
 
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.2.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+{"v":"1.3.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
  "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
@@ -58,6 +58,8 @@ Each command gets one reply packet on port 300 (`request_id` = your packet's id)
 | `hs` | hop stretch enabled |
 | `lk` | heard anything, RSSI, SNR, margin dB, average margin, worst margin, samples, spreading factor, seconds since last packet, last sender node number, hops of last packet |
 | `cl` | connected apps receiving packets (including the one asking), how many of them are on Bluetooth (1.1.0+) |
+
+`outbox list` replies with the held DMs instead, oldest first: `{"v":"1.3.0","ok":1,"obl":[[305441741,75,2,0]]}`. Each entry is the destination's node number, minutes held, redeliveries so far, and state (0 waiting for the node, 1 on the air, 2 relayed and waiting for confirmation).
 
 From the Meshtastic Python library, send a command with:
 
@@ -84,7 +86,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.2.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.3.0: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default

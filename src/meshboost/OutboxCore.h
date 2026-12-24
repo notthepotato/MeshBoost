@@ -79,6 +79,15 @@ class OutboxCore
         return slot;
     }
 
+    // Whether `packetId` is a held message that we have sent again at least once.
+    bool wasRedelivered(uint32_t packetId) const
+    {
+        for (const auto &e : entries)
+            if (e.state != State::Free && (e.origId == packetId || e.liveId == packetId))
+                return e.rounds > 0;
+        return false;
+    }
+
     // A message held before a restart. Returns its slot, or -1 when there is no room or its time is up.
     int restore(uint32_t dest, uint32_t packetId, uint8_t rounds, uint8_t handoffs, bool refused, uint32_t ageMs, uint32_t nowMs)
     {
