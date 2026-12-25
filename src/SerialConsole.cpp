@@ -34,6 +34,7 @@
 #include "meshboost/UnplugDetector.h"
 #define HAS_UNPLUG_DETECTOR
 static meshboost::UnplugDetector unplugDetector; // file scope: PhoneAPI's layout must not grow (see PhoneAPI.h)
+static bool closedAsUnplugged = false;
 #endif
 
 #ifdef RP2040_SLOW_CLOCK
@@ -250,6 +251,7 @@ bool SerialConsole::checkIsConnected()
     // Otherwise an unplugged computer counts as connected for 15 minutes: the screen stays on and its messages are lost.
     if (unplugDetector.update(HWCDC::isPlugged(), lastContactMsec, Time::getMillis())) {
         LOG_INFO("USB unplugged");
+        closedAsUnplugged = true;
         return false;
     }
 #endif
@@ -348,7 +350,17 @@ bool SerialConsole::handleToRadio(const uint8_t *buf, size_t len)
         usingProtobufs = true;
         canWrite = true;
 
-        return StreamAPI::handleToRadio(buf, len);
+        const bool result = StreamAPI::handleToRadio(buf, len);
+#ifdef HAS_UNPLUG_DETECTOR
+        // It was only asleep and still has the port open: "rebooted" makes it ask for the config again.
+        // A retained frame may still point into txBuf, so then wait for the client's next message.
+        if (closedAsUnplugged && (isConnected() || finishPendingFrame())) {
+            closedAsUnplugged = false;
+            if (!isConnected())
+                emitRebooted();
+        }
+#endif
+        return result;
     } else {
         return false;
     }

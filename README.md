@@ -51,7 +51,7 @@ The channel is a normal Meshtastic API packet on private portnum **300**, addres
 Each command gets one reply packet on port 300 (`request_id` = your packet's id) with compact JSON:
 
 ```json
-{"v":"1.7.0","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
+{"v":"1.7.1","ok":1,"bat":[1,87,3980,0,0,580],"sv":[1,0,1],"ob":[1,1],"hs":1,
  "lk":[1,-97,-3.5,14.0,9.1,3.0,16,11,12,305441741,0],"cl":[2,1]}
 ```
 
@@ -91,7 +91,7 @@ git clone --recurse-submodules https://github.com/notthepotato/MeshBoost.git
 cd MeshBoost
 pio run -e tbeam-s3-core -t erase    # first time only (see below); erases the node's settings
 pio run -e tbeam-s3-core -t upload   # build and flash over USB
-pio device monitor -b 115200         # watch the log ("MeshBoost 1.7.0: ...")
+pio device monitor -b 115200         # watch the log ("MeshBoost 1.7.1: ...")
 ```
 
 Always name the env for your board (`-e tbeam` for a T-Beam v1.x). The default
@@ -100,45 +100,67 @@ env is `tbeam-s3-core`. Another board's build (for example upstream's old defaul
 and talks on the wrong serial pins, so nothing answers on USB.
 
 **Erase the first time.** `-t upload` doesn't erase, so it keeps the old settings
-files. MeshBoost is built on Meshtastic 2.8, which stores settings in a new
-format; coming from Meshtastic 2.7 or older (or other firmware), the node can restart
-over and over. Since 1.6.0 it gets out of that by itself after a few restarts (see
-*Recovers from a crash loop*), but an erase is the clean start. After the erase, set
-the region again in the Meshtastic app. Later uploads don't need the erase.
+files. MeshBoost is built on Meshtastic 2.8, which changed how settings are
+stored, so coming from Meshtastic 2.7 or older (or other firmware) an erase is the
+clean start. Later uploads don't need it. After the erase:
+
+1. On the phone, remove the old node in the Bluetooth settings ("Forget this
+   device"). The erase deletes the node's half of the pairing, so the phone can't
+   connect until you do.
+2. Pair again in the Meshtastic app. The PIN is on the node's screen.
+3. Set the region (the node can't send until you do), then add your channels again.
 
 In VS Code, pick the env in the PlatformIO sidebar (**tbeam-s3-core > Platform >
 Erase Flash**, then **General > Upload**) rather than the generic Upload button in
 the status bar.
 
-**Prebuilt images:** every push to `master` runs the *MeshBoost firmware build* workflow. It runs the unit tests, builds `tbeam` and `tbeam-s3-core`, and replaces the [`firmware-latest` release](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest) with:
+**Prebuilt images:** every push to `master` runs the *MeshBoost firmware build* workflow. It runs the tests, builds `tbeam` and `tbeam-s3-core`, and replaces the [`firmware-latest` release](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest) with:
 
-| File | Flash at | Use |
+| Board | Full install, flash at `0x0` | Update, flash at `0x10000` |
 | --- | --- | --- |
-| `meshboost-tbeam-update.bin` | `0x10000` | Update a T-Beam that already runs MeshBoost or Meshtastic 2.8+; keeps your settings |
-| `meshboost-tbeam-factory.bin` | `0x0` | Full install; erases settings. Use this the first time, coming from Meshtastic 2.7 or older, LilyGO's factory firmware, TinyUF2 or SoftRF |
-| `meshboost-tbeam-s3-core-*.bin` | same | T-Beam Supreme |
+| T-Beam Supreme | `meshboost-tbeam-s3-core-factory.bin` | `meshboost-tbeam-s3-core-update.bin` |
+| T-Beam v1.x | `meshboost-tbeam-factory.bin` | `meshboost-tbeam-update.bin` |
+
+- **Full install:** erases settings. Use it the first time, coming from Meshtastic 2.7 or older, LilyGO's factory firmware, TinyUF2 or SoftRF. Then follow the three steps above.
+- **Update:** keeps your settings. Only for a board that already runs MeshBoost or Meshtastic 2.8+; it replaces just the app, so it may not start on a board laid out for other firmware.
+
+Flash them with esptool 5 (`pip install "esptool>=5"`), from the folder you downloaded them to. If `esptool` isn't found, use `python -m esptool`.
+
+T-Beam Supreme:
 
 ```sh
-# update (keeps settings)
-esptool.py --chip esp32 --baud 921600 write_flash 0x10000 meshboost-tbeam-update.bin
 # full install
-esptool.py --chip esp32 erase_flash
-esptool.py --chip esp32 --baud 921600 write_flash 0x0 meshboost-tbeam-factory.bin
+esptool --chip esp32s3 erase-flash
+esptool --chip esp32s3 write-flash 0x0 meshboost-tbeam-s3-core-factory.bin
+# or update (keeps settings)
+esptool --chip esp32s3 write-flash 0x10000 meshboost-tbeam-s3-core-update.bin
 ```
 
-The update image only replaces the app and keeps the settings files. MeshBoost
-is built on Meshtastic 2.8, which stores settings in a new format, so over
-Meshtastic 2.7 or older (or a board laid out for other firmware) it restarts
-over and over (before 1.6.0, until you erase it): the screen stays dark or shows static, and nothing answers on
-USB. Do the full install there, then set the region again. If the board doesn't answer esptool, hold
-**BOOT**, press and release **RST**, then let go of **BOOT** to put it in
-download mode.
+T-Beam v1.x:
 
-The Mini-Cyberdeck installer can download and flash these for you
+```sh
+# full install
+esptool --chip esp32 erase-flash
+esptool --chip esp32 write-flash 0x0 meshboost-tbeam-factory.bin
+# or update (keeps settings)
+esptool --chip esp32 write-flash 0x10000 meshboost-tbeam-update.bin
+```
+
+If the board doesn't answer esptool, close anything else that uses its port, then
+put it in download mode: hold **BOOT**, press and release **RST**, and let go of
+**BOOT**. Press **RST** after flashing if the screen stays dark.
+
+On Linux, the Mini-Cyberdeck installer can download and flash these for you
 (`bash install-mesh.sh --flash`). It checks the board's partition table first,
 picks the update or the full install to match, and then watches the board start. Upstream Meshtastic's CI workflows aren't included; this repo only runs its own build.
 
-On Windows you can also use the scripts in `bin/`: `device-update.bat -f meshboost-tbeam-update.bin` keeps settings, and `device-install.bat -f meshboost-tbeam-factory.bin` is a fresh install.
+### Going back to stock Meshtastic
+
+This erases the node's settings and keys.
+
+1. Erase the board with the `erase-flash` command for it above (or `pio run -e tbeam-s3-core -t erase`).
+2. Open [flasher.meshtastic.org](https://flasher.meshtastic.org) in Chrome or Edge, pick **LILYGO T-Beam Supreme** (or your T-Beam) and a release, and do a full install, not an update.
+3. Forget the node in the phone's Bluetooth settings, pair again, and set the region.
 
 ## Good to know
 
